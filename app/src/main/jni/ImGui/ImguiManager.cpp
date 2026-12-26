@@ -408,13 +408,31 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         SpineProcessAutoLoad();  // 启动时自动加载记住的 Spine
 
         static bool s_showMenu = false;
+        static bool s_ballHover = false;
         static int s_category = 0;  // 0=Spine, 1=Mod, 2=其它
+        static int s_lastCategory = 0;
+        static float s_catSwitchTime = -1.0f;
 
         // ---- 动画 ----
         iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
-        float menuOpen = iam_tween_float(ImGui::GetID("##menu_anim"), ImGui::GetID("open"),
-            s_showMenu ? 1.0f : 0.0f, 0.30f, ezCubic, iam_policy_crossfade, io.DeltaTime);
+        iam_ease_desc ezBack; ezBack.type = iam_ease_out_back; ezBack.p0 = 1.7f; ezBack.p1 = ezBack.p2 = ezBack.p3 = 0.0f;
+        float menuAlpha = iam_tween_float(ImGui::GetID("##menu_alpha"), ImGui::GetID("a"),
+            s_showMenu ? 1.0f : 0.0f, 0.22f, ezCubic, iam_policy_crossfade, io.DeltaTime);
+        float menuScale = iam_tween_float(ImGui::GetID("##menu_scale"), ImGui::GetID("s"),
+            s_showMenu ? 1.0f : 0.80f, 0.38f, ezBack, iam_policy_crossfade, io.DeltaTime);
         float ballPulse = iam_oscillate(ImGui::GetID("##ball_pulse"), 0.06f, 1.1f, iam_wave_sine, 0.0f, io.DeltaTime);
+        float ballHover = iam_tween_float(ImGui::GetID("##ball_hover"), ImGui::GetID("h"),
+            s_ballHover ? 1.0f : 0.0f, 0.16f, ezCubic, iam_policy_crossfade, io.DeltaTime);
+
+        // 分类切换滑动过渡
+        if (s_category != s_lastCategory) {
+            s_lastCategory = s_category;
+            s_catSwitchTime = (float)ImGui::GetTime();
+        }
+        float catT = (s_catSwitchTime >= 0.0f) ? ((float)ImGui::GetTime() - s_catSwitchTime) / 0.22f : 1.0f;
+        if (catT > 1.0f) catT = 1.0f;
+        float catEase = 1.0f - (1.0f - catT) * (1.0f - catT);
+        float catSlide = (1.0f - catEase) * 44.0f;
 
         // ---------- FPS（固定屏幕左上角，不跟随面板）----------
         {
@@ -432,7 +450,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             const char* bt = "By Bochs";
             int n = (int)strlen(bt);
             float bw = n * 11.0f;
-            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width - bw - 14.0f, (float)imgui_Height - 30.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width - bw - 14.0f, (float)imgui_Height - 70.0f), ImGuiCond_Always);
             ImGui::Begin("##bochs", nullptr,
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
@@ -450,7 +468,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         // ---------- 悬浮球（屏幕顶部居中）----------
         {
-            float bs = 60.0f * (1.0f + ballPulse);
+            float bs = 60.0f * (1.0f + ballPulse) * (1.0f + 0.18f * ballHover);
             ImGui::SetNextWindowPos(ImVec2((float)imgui_Width * 0.5f - bs * 0.5f, 6.0f), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(bs, bs), ImGuiCond_Always);
             ImGui::Begin("##ball", nullptr,
@@ -462,19 +480,42 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.55f, 1.00f, 0.95f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.35f, 0.80f, 1.00f));
             if (ImGui::Button("M", ImVec2(bs - 8.0f, bs - 8.0f))) s_showMenu = !s_showMenu;
+            s_ballHover = ImGui::IsItemHovered();
+            if (ballHover > 0.01f) {
+                ImVec2 ctr = ImVec2((float)imgui_Width * 0.5f, 6.0f + bs * 0.5f);
+                float ringR = bs * 0.5f + 8.0f + 12.0f * ballHover;
+                ImU32 ringCol = ImGui::GetColorU32(ImVec4(0.45f, 0.75f, 1.0f, 0.5f * ballHover));
+                ImGui::GetForegroundDrawList()->AddCircle(ctr, ringR, ringCol, 48, 4.0f);
+            }
             ImGui::PopStyleColor(3);
             ImGui::PopStyleVar();
             ImGui::End();
         }
 
-        // ---------- 居中面板（淡入淡出 + 缩放动画）----------
-        if (menuOpen > 0.005f) {
+        // ---------- 背景压暗（面板打开时，模拟"模糊聚焦"）----------
+        if (menuAlpha > 0.005f) {
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2((float)imgui_Width, (float)imgui_Height), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.32f * menuAlpha));
+            ImGui::Begin("##dim", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing);
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar(2);
+        }
+
+        // ---------- 居中面板（弹性缩放 + 下滑淡入）----------
+        if (menuAlpha > 0.005f) {
             float pw = (float)imgui_Width * 0.92f;
             float ph = (float)imgui_Height * 0.62f;
-            float scale = 0.88f + 0.12f * menuOpen;
-            ImGui::SetNextWindowPos(ImVec2(((float)imgui_Width - pw * scale) * 0.5f, ((float)imgui_Height - ph * scale) * 0.5f), ImGuiCond_Always);
+            float scale = menuScale;
+            float px = ((float)imgui_Width - pw * scale) * 0.5f;
+            float py = ((float)imgui_Height - ph * scale) * 0.5f + (1.0f - menuAlpha) * 55.0f;
+            ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(pw * scale, ph * scale), ImGuiCond_Always);
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, menuOpen);
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, menuAlpha);
             ImGui::Begin("MOD MENU", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
 
             // 左侧分类
@@ -491,9 +532,12 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
             // 右侧内容
             ImGui::BeginChild("##rightcontent", ImVec2(0.0f, 0.0f), true);
+            ImGui::SetCursorPosX(catSlide);
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, catEase);
             if (s_category == 0) DrawSpinePanel();
             else if (s_category == 1) ModDrawUI();
             else DrawOtherPanel();
+            ImGui::PopStyleVar();
             ImGui::EndChild();
 
             ImGui::End();
