@@ -252,7 +252,7 @@ typedef void (*glBindFramebufferFn)(GLenum target, GLuint framebuffer);
 static glBindFramebufferFn o_glBindFramebuffer = nullptr;
 
 static void my_glBindFramebuffer(GLenum target, GLuint fb) {
-    if (fb == 0 && imgui_Width > 0 && imgui_Height > 0) {
+    if (g_renderScale < 0.999f && fb == 0 && imgui_Width > 0 && imgui_Height > 0) {
         int sw = (int)(imgui_Width * g_renderScale + 0.5f);
         int sh = (int)(imgui_Height * g_renderScale + 0.5f);
         scaleEnsureFBO(sw, sh);
@@ -261,52 +261,51 @@ static void my_glBindFramebuffer(GLenum target, GLuint fb) {
     if (o_glBindFramebuffer) o_glBindFramebuffer(target, fb);
 }
 
-// 磨砂玻璃模糊源（下采样纹理）
-static GLuint g_blurFBO = 0, g_blurTex = 0;
-static int g_blurW = 0, g_blurH = 0;
-
-// 每帧（eglSwapBuffers 里）：游戏画面 → 后备缓冲，并下采样一份做磨砂玻璃
+// 每帧（eglSwapBuffers 里）：把小 FBO 拉伸到全屏
 static void applyRenderScale(int W, int H) {
-    if (!g_scaleFBO) return;
+    if (g_renderScale >= 0.999f || !g_scaleFBO) return;
     GLint saveRead = 0, saveDraw = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &saveRead);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &saveDraw);
-    // 游戏画面 → 后备缓冲（全屏）
     glBindFramebuffer(GL_READ_FRAMEBUFFER, g_scaleFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glBlitFramebuffer(0, 0, g_scaleW, g_scaleH, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    // 下采样到小纹理（磨砂玻璃模糊源，1/8）
-    int bw = W / 8; if (bw < 1) bw = 1;
-    int bh = H / 8; if (bh < 1) bh = 1;
-    if (!g_blurFBO) { glGenFramebuffers(1, &g_blurFBO); glGenTextures(1, &g_blurTex); }
-    if (bw != g_blurW || bh != g_blurH) {
-        GLint saveTex = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &saveTex);
-        glBindTexture(GL_TEXTURE_2D, g_blurTex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, bw, bh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindFramebuffer(GL_FRAMEBUFFER, g_blurFBO);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_blurTex, 0);
-        glBindTexture(GL_TEXTURE_2D, (GLuint)saveTex);
-        g_blurW = bw; g_blurH = bh;
-    }
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_scaleFBO);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_blurFBO);
-    glBlitFramebuffer(0, 0, g_scaleW, g_scaleH, 0, 0, bw, bh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);  // 恢复默认 framebuffer
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);  // 恢复默认 framebuffer（否则 ImGui 画进小 FBO，球/面板消失）
 }
 
-// 在窗口内容里画磨砂玻璃背景（模糊游戏画面 + 深色磨砂 tint + 圆角）
+// 磨砂噪点纹理（程序生成，静态）
+static GLuint g_noiseTex = 0;
+static void generateNoiseTexture() {
+    if (g_noiseTex) return;
+    const int N = 128;
+    static unsigned char noise[128 * 128 * 4];
+    srand(12345);
+    for (int i = 0; i < N * N; i++) {
+        unsigned char v = (unsigned char)(rand() & 255);
+        noise[i * 4 + 0] = v; noise[i * 4 + 1] = v; noise[i * 4 + 2] = v; noise[i * 4 + 3] = 255;
+    }
+    glGenTextures(1, &g_noiseTex);
+    glBindTexture(GL_TEXTURE_2D, g_noiseTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, N, N, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// 磨砂玻璃背景：深色半透明底 + 噪点颗粒（不涉及游戏画面）
 static void DrawFrostedBg(float rounding) {
-    if (!g_blurTex) return;
+    generateNoiseTexture();
+    if (!g_noiseTex) return;
     ImVec2 pmin = ImGui::GetWindowPos();
     ImVec2 pmax = ImVec2(pmin.x + ImGui::GetWindowSize().x, pmin.y + ImGui::GetWindowSize().y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddImageRounded((ImTextureID)(intptr_t)g_blurTex, pmin, pmax, ImVec2(0, 0), ImVec2(1, 1),
-        ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), rounding);
-    dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0.09f, 0.12f, 0.17f, 0.62f)), rounding);
+    dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0.10f, 0.13f, 0.18f, 0.72f)), rounding);
+    float w = pmax.x - pmin.x, h = pmax.y - pmin.y;
+    ImVec2 uv1 = ImVec2(w / 64.0f, h / 64.0f);
+    dl->AddImageRounded((ImTextureID)(intptr_t)g_noiseTex, pmin, pmax, ImVec2(0, 0), uv1,
+        ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.08f)), rounding);
 }
 
 // ---- 配置读写 ----
