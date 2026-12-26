@@ -59,6 +59,7 @@ LOCAL_SRC_FILES := main.cpp \
     ImGui/imgui_draw.cpp \
     ImGui/imgui_widgets.cpp \
     ImGui/imgui_tables.cpp \
+    ImGui/im_anim.cpp \
     ImGui/backends/imgui_impl_android.cpp \
     ImGui/backends/imgui_impl_opengl3.cpp \
     ImGui/backends/imgui_Input_android.cpp \

@@ -26,6 +26,7 @@
 // ==========================================
 #include "SpineMain.h"
 #include "ModMenu.h"
+#include "im_anim.h"
 #include <string>
 #include <vector>
 // ==========================================
@@ -402,11 +403,18 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
+        iam_update_begin_frame();
 
         SpineProcessAutoLoad();  // 启动时自动加载记住的 Spine
 
         static bool s_showMenu = false;
         static int s_category = 0;  // 0=Spine, 1=Mod, 2=其它
+
+        // ---- 动画 ----
+        iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
+        float menuOpen = iam_tween_float(ImGui::GetID("##menu_anim"), ImGui::GetID("open"),
+            s_showMenu ? 1.0f : 0.0f, 0.30f, ezCubic, iam_policy_crossfade, io.DeltaTime);
+        float ballPulse = iam_oscillate(ImGui::GetID("##ball_pulse"), 0.06f, 1.1f, iam_wave_sine, 0.0f, io.DeltaTime);
 
         // ---------- FPS（固定屏幕左上角，不跟随面板）----------
         {
@@ -429,8 +437,9 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                 ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
+            float baseHue = fmodf((float)ImGui::GetTime() * 0.12f, 1.0f);
             for (int i = 0; i < n; i++) {
-                float t = (n > 1) ? (float)i / (float)(n - 1) : 0.0f;
+                float t = fmodf(baseHue + (float)i / (float)n, 1.0f);
                 ImVec4 c = ImColor::HSV(t, 0.85f, 1.0f).Value;
                 char ch[2] = { bt[i], 0 };
                 ImGui::TextColored(c, "%s", ch);
@@ -441,7 +450,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         // ---------- 悬浮球（屏幕顶部居中）----------
         {
-            float bs = 60.0f;
+            float bs = 60.0f * (1.0f + ballPulse);
             ImGui::SetNextWindowPos(ImVec2((float)imgui_Width * 0.5f - bs * 0.5f, 6.0f), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(bs, bs), ImGuiCond_Always);
             ImGui::Begin("##ball", nullptr,
@@ -458,12 +467,14 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::End();
         }
 
-        // ---------- 居中面板 ----------
-        if (s_showMenu) {
+        // ---------- 居中面板（淡入淡出 + 缩放动画）----------
+        if (menuOpen > 0.005f) {
             float pw = (float)imgui_Width * 0.92f;
             float ph = (float)imgui_Height * 0.62f;
-            ImGui::SetNextWindowPos(ImVec2(((float)imgui_Width - pw) * 0.5f, ((float)imgui_Height - ph) * 0.5f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(pw, ph), ImGuiCond_Appearing);
+            float scale = 0.88f + 0.12f * menuOpen;
+            ImGui::SetNextWindowPos(ImVec2(((float)imgui_Width - pw * scale) * 0.5f, ((float)imgui_Height - ph * scale) * 0.5f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(pw * scale, ph * scale), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, menuOpen);
             ImGui::Begin("MOD MENU", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
 
             // 左侧分类
@@ -486,6 +497,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::EndChild();
 
             ImGui::End();
+            ImGui::PopStyleVar();
         }
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏

@@ -7,8 +7,5 @@ void ModLoadConfig();
 void ModSaveConfig();
 // 绘制 ImGui 的 "Mod" 面板
 void ModDrawUI();
-// 钩挂 Mob::setSprinting 实现强制疾跑（JNI_OnLoad 调用）
-void ModHookSprint();
-void ModHookBobHurt();
 
 #endif

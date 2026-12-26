@@ -11,51 +11,6 @@
 
 void AddLog(const char* format, ...);
 
-// ============ 强制疾跑（钩 Mob::setSprinting，游戏想关疾跑时强制保持）============
-static bool g_forceSprint = false;
-typedef void (*SetSprintingFn)(void* self, bool sprinting);
-static SetSprintingFn o_setSprinting = nullptr;
-
-static void hook_setSprinting(void* self, bool sprinting) {
-    if (g_forceSprint && !sprinting) {
-        // 只有水平移动时才强制疾跑（避免站着不动也疾跑）
-        float* vel = (float*)((char*)self + 0x2c);  // Entity::getVelocity 返回 this+0x2c
-        float h = vel[0] * vel[0] + vel[2] * vel[2];
-        if (h > 0.0001f) sprinting = true;
-    }
-    if (o_setSprinting) o_setSprinting(self, sprinting);
-}
-
-// ============ 受伤无抖动（钩 LevelRenderer::bobHurt 置空）============
-static bool g_noBobHurt = false;
-typedef void (*BobHurtFn)(void* self, void* matrix);
-static BobHurtFn o_bobHurt = nullptr;
-
-static void hook_bobHurt(void* self, void* matrix) {
-    if (g_noBobHurt) return;  // 无抖动：跳过
-    if (o_bobHurt) o_bobHurt(self, matrix);
-}
-
-void ModHookBobHurt() {
-    void* sym = Main::findSymbol("_ZN13LevelRenderer7bobHurtER6Matrixf");
-    if (!sym) { AddLog("[Mod] 找不到 LevelRenderer::bobHurt"); return; }
-    if (!shadowhook_hook_func_addr(sym, (void*)hook_bobHurt, (void**)&o_bobHurt)) {
-        AddLog("[Mod] 钩挂 bobHurt 失败");
-        return;
-    }
-    AddLog("[Mod] 已钩挂 LevelRenderer::bobHurt（受伤无抖动）");
-}
-
-void ModHookSprint() {
-    void* sym = Main::findSymbol("_ZN3Mob12setSprintingEb");
-    if (!sym) { AddLog("[Mod] 找不到 Mob::setSprinting"); return; }
-    if (!shadowhook_hook_func_addr(sym, (void*)hook_setSprinting, (void**)&o_setSprinting)) {
-        AddLog("[Mod] 钩挂 Mob::setSprinting 失败");
-        return;
-    }
-    AddLog("[Mod] 已钩挂 Mob::setSprinting（强制疾跑）");
-}
-
 struct ModFeature {
     const char* name;
     uint32_t offset;
@@ -134,7 +89,6 @@ static BytePatch g_bytes[] = {
     { "修复聊天框Bug",    "_ZNK10ChatScreen17closeOnPlayerHurtEv",    0,        "0120",     "0220",     2, false, 0, false },
     { "使用物品动画",     nullptr,                                    0x4FE5C0, "d0f8c80d", "002000bf", 4, false, 0, true },
     { "切换Win10UI",     nullptr,                                    0x2caa4c, "01",       "00",       1, false, 0, true },
-    { "手持物品放大",     nullptr,                                    0x486044, "4ff07f53", "4ff00113", 4, false, 0, true },
 };
 static const int g_byteCount = (int)(sizeof(g_bytes) / sizeof(g_bytes[0]));
 
@@ -223,10 +177,7 @@ void ModLoadConfig() {
             if (sscanf(line, "bp_%d=%d", &bi, &bv) == 2 && bi >= 0 && bi < g_byteCount) {
                 g_bytes[bi].enabled = (bv != 0);
             }
-            int si = 0;
-            if (sscanf(line, "sprint=%d", &si) == 1) g_forceSprint = (si != 0);
-            int hi = 0;
-            if (sscanf(line, "bobhurt=%d", &hi) == 1) g_noBobHurt = (hi != 0);
+
         }
         fclose(f);
         AddLog("[Mod] 配置已加载 (%d 项)", g_modCount);
@@ -244,8 +195,7 @@ void ModSaveConfig() {
     for (int i = 0; i < g_byteCount; i++) {
         fprintf(f, "bp_%d=%d\n", i, g_bytes[i].enabled ? 1 : 0);
     }
-    fprintf(f, "sprint=%d\n", g_forceSprint ? 1 : 0);
-    fprintf(f, "bobhurt=%d\n", g_noBobHurt ? 1 : 0);
+
     fclose(f);
     AddLog("[Mod] 配置已保存");
 }
@@ -268,9 +218,6 @@ void ModDrawUI() {
             }
         }
     }
-
-    if (ImGui::Checkbox("强制疾跑", &g_forceSprint)) changed = true;
-    if (ImGui::Checkbox("受伤无抖动", &g_noBobHurt)) changed = true;
 
     ImGui::Separator();
     ImGui::TextDisabled("字节补丁（改机器码，谨慎）");

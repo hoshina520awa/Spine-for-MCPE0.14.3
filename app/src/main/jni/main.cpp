@@ -243,8 +243,6 @@ jint JNI_OnLoad(JavaVM *vm, void *unused) {
     SpineHookTitleScreen();
     SpineLoadConfig();
     ModLoadConfig();
-    ModHookSprint();
-    ModHookBobHurt();
 
     GL_Hook_Init();
     initImGuiInput();
