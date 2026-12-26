@@ -10,7 +10,7 @@ android {
         }
     }
 
-    // 关键修复：引入 Android 遗留的 Apache HTTP 库，解决 org.apache.http.* 找不到的问题
+    // 关键修复：引入 Android 遗留的 Apache HTTP 库
     useLibrary("org.apache.http.legacy")
 
     defaultConfig {
@@ -63,10 +63,6 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)
-    
-    // 双保险：直接把 Apache HttpClient 兼容包打进 APK
-    implementation("org.apache.httpcomponents:httpclient-android:4.3.6.1")
-
     implementation(
         fileTree(
             mapOf(
