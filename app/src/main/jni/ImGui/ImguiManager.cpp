@@ -17,9 +17,28 @@
 #include <android/native_window_jni.h>
 #include <android/sensor.h>
 #include "xhook/xhook.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+// ==========================================
+// Spine（加载 / 渲染 / 天空盒替换，见 SpineMain.h/.cpp）
+// ==========================================
+#include "SpineMain.h"
+#include "ModMenu.h"
+#include <string>
+#include <vector>
+// ==========================================
+
 
 int imgui_Width = 0;
 int imgui_Height = 0;
+
+// Vsync + 渲染缩放开关（DrawOtherPanel 和 my_glViewport 都用）
+static bool  g_vsync = true;
+static float g_renderScale = 1.0f;
+static void graphicsLoadConfig();
+static void graphicsSaveConfig();
 
 std::mutex imgui_ImGuiMutex;
 
@@ -33,6 +52,254 @@ void ImGui_ImplAndroid_UpdateDeltaTime() {
     g_Time = current_time;
 }
 
+
+
+// ==========================================
+// 面板内容（右侧显示）
+// ==========================================
+static void DrawSpinePanel() {
+    static std::string s_browsePath = "/storage/emulated/0";
+    static std::vector<std::string> s_subdirs;
+    static bool s_browseHasSpine = false;
+    static bool s_browseDirty = true;
+
+    bool cfgChanged = false;
+    cfgChanged |= ImGui::Checkbox("替换标题页天空盒", &g_replaceSkybox);
+    cfgChanged |= ImGui::Checkbox("启用 Spine", &g_spineEnabled);
+    cfgChanged |= ImGui::Checkbox("全屏", &g_spineFullscreen);
+    cfgChanged |= ImGui::SliderFloat("缩放", &g_spineScaleMul, 0.2f, 3.0f);
+    cfgChanged |= ImGui::SliderFloat("X 偏移", &g_spineOffsetX, -0.5f, 0.5f);
+    cfgChanged |= ImGui::SliderFloat("Y 偏移", &g_spineOffsetY, -0.5f, 0.5f);
+    if (cfgChanged) SpineSaveConfig();
+
+    if (SpineIsLoaded()) {
+        ImGui::TextColored(ImVec4(0, 1, 0, 1), "已加载: %s", SpineAnimName().c_str());
+        ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1), "文件夹: %s", SpineLoadedFolder().c_str());
+
+        if (ImGui::BeginCombo("动画", SpineAnimName().c_str())) {
+            std::vector<std::string> anims = SpineGetAnimations();
+            for (size_t i = 0; i < anims.size(); i++) {
+                bool sel = (anims[i] == SpineAnimName());
+                if (ImGui::Selectable(anims[i].c_str(), sel)) {
+                    SpineSetAnimation(anims[i]);
+                    SpineSaveConfig();
+                }
+                if (sel) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+
+        if (ImGui::Button("卸载 Spine")) { SpineUnload(); SpineSaveConfig(); }
+    } else {
+        ImGui::TextColored(ImVec4(1, 0, 0, 1), "未加载");
+    }
+    ImGui::Separator();
+
+    if (s_browseDirty) {
+        s_browseDirty = false;
+        if (!SpineListSubdirs(s_browsePath, s_subdirs)) {
+            s_browsePath = "/storage/emulated/0";
+            SpineListSubdirs(s_browsePath, s_subdirs);
+        }
+        s_browseHasSpine = SpineFolderHasSpine(s_browsePath);
+    }
+
+    ImGui::Text("目录: %s", s_browsePath.c_str());
+    if (ImGui::Button("上一级")) {
+        size_t pos = s_browsePath.find_last_of('/');
+        if (pos != std::string::npos) {
+            s_browsePath = (pos == 0) ? "/" : s_browsePath.substr(0, pos);
+            s_browseDirty = true;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("刷新")) s_browseDirty = true;
+
+    ImGui::BeginChild("dirs", ImVec2(0, 150), true);
+    for (size_t i = 0; i < s_subdirs.size(); i++) {
+        std::string name = s_subdirs[i];
+        size_t pos = name.find_last_of('/');
+        if (pos != std::string::npos) name = name.substr(pos + 1);
+        if (ImGui::Selectable(name.c_str(), false)) {
+            s_browsePath = s_subdirs[i];
+            s_browseDirty = true;
+        }
+    }
+    ImGui::EndChild();
+
+    ImGui::Separator();
+    if (s_browseHasSpine) {
+        if (ImGui::Button("加载此文件夹")) {
+            SpineLoadFromFolder(s_browsePath);
+            SpineSaveConfig();
+        }
+    } else {
+        ImGui::TextColored(ImVec4(1, 0.7f, 0, 1), "当前文件夹没有 Spine 资源");
+    }
+}
+
+static void DrawOtherPanel() {
+    ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+    ImGui::Text("Resolution: %dx%d", imgui_Width, imgui_Height);
+    static bool s_cfgLoaded = false;
+    if (!s_cfgLoaded) { s_cfgLoaded = true; graphicsLoadConfig(); }
+
+    bool gfxChanged = false;
+    gfxChanged |= ImGui::Checkbox("Vsync", &g_vsync);
+    gfxChanged |= ImGui::SliderFloat("渲染缩放", &g_renderScale, 0.25f, 1.0f, "%.2f");
+    if (gfxChanged) graphicsSaveConfig();
+    ImGui::Separator();
+
+    static char text[32] = "Text";
+    if (ImGuiIME::InputText("Input", text, sizeof(text))) {
+        LOGD("Input: %s", text);
+    }
+    if (ImGui::Button("收起键盘")) {
+        ImGuiIME::HideKeyboard();
+    }
+    if (ImGui::Button("Test")) {
+        auto* mcc = MinecraftClient::getInstance();
+        auto* guiData = mcc->getGuiData();
+        if (guiData) guiData->displayClientMessage("Hello World");
+    }
+}
+
+// ========== Vsync + 渲染缩放（glViewport 钩子）==========
+typedef void (*glViewportFn)(GLint x, GLint y, GLsizei w, GLsizei h);
+static glViewportFn o_glViewport = nullptr;
+
+// ---- 渲染缩放拉伸（游戏渲染到小 FBO，再放大到全屏，不读后备缓冲）----
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER 0x8D40
+#endif
+#ifndef GL_COLOR_ATTACHMENT0
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#endif
+#ifndef GL_READ_FRAMEBUFFER
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#endif
+#ifndef GL_DRAW_FRAMEBUFFER
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#endif
+#ifndef GL_READ_FRAMEBUFFER_BINDING
+#define GL_READ_FRAMEBUFFER_BINDING 0x8CA6
+#endif
+#ifndef GL_DRAW_FRAMEBUFFER_BINDING
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA7
+#endif
+#ifndef GL_RENDERBUFFER
+#define GL_RENDERBUFFER 0x8D41
+#endif
+#ifndef GL_DEPTH_COMPONENT16
+#define GL_DEPTH_COMPONENT16 0x81A5
+#endif
+#ifndef GL_DEPTH_ATTACHMENT
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#endif
+#ifndef GL_FRAMEBUFFER_COMPLETE
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#endif
+extern "C" {
+void glGenFramebuffers(GLsizei n, GLuint* framebuffers);
+void glBindFramebuffer(GLenum target, GLuint framebuffer);
+void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level);
+void glGenRenderbuffers(GLsizei n, GLuint* renderbuffers);
+void glBindRenderbuffer(GLenum target, GLuint renderbuffer);
+void glRenderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height);
+void glFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer);
+GLenum glCheckFramebufferStatus(GLenum target);
+void glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLbitfield mask, GLenum filter);
+}
+
+static GLuint g_scaleFBO = 0, g_scaleTex = 0, g_scaleDepth = 0;
+static int    g_scaleW = 0, g_scaleH = 0;
+
+static void scaleEnsureFBO(int sw, int sh) {
+    if (sw < 1) sw = 1; if (sh < 1) sh = 1;
+    if (!g_scaleFBO) {
+        glGenFramebuffers(1, &g_scaleFBO);
+        glGenTextures(1, &g_scaleTex);
+        glGenRenderbuffers(1, &g_scaleDepth);
+    }
+    if (sw == g_scaleW && sh == g_scaleH && g_scaleTex) return;
+    // 保存/恢复纹理绑定，避免干扰游戏渲染
+    GLint saveTex = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &saveTex);
+    glBindTexture(GL_TEXTURE_2D, g_scaleTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, sw, sh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_scaleFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scaleTex, 0);
+    glBindRenderbuffer(GL_RENDERBUFFER, g_scaleDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, sw, sh);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_scaleDepth);
+    GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (st != GL_FRAMEBUFFER_COMPLETE) {
+        // 深度格式不支持等情况 → 分离深度，退回无深度（避免冻结）
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
+        AddLog("[Scale] FBO 不完整 0x%x，已退回无深度", st);
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)saveTex);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    g_scaleW = sw; g_scaleH = sh;
+}
+
+// 钩 glBindFramebuffer：游戏绑 framebuffer 0 时重定向到小 FBO
+typedef void (*glBindFramebufferFn)(GLenum target, GLuint framebuffer);
+static glBindFramebufferFn o_glBindFramebuffer = nullptr;
+
+static void my_glBindFramebuffer(GLenum target, GLuint fb) {
+    if (g_renderScale < 0.999f && fb == 0 && imgui_Width > 0 && imgui_Height > 0) {
+        int sw = (int)(imgui_Width * g_renderScale + 0.5f);
+        int sh = (int)(imgui_Height * g_renderScale + 0.5f);
+        scaleEnsureFBO(sw, sh);
+        if (g_scaleFBO) fb = g_scaleFBO;
+    }
+    if (o_glBindFramebuffer) o_glBindFramebuffer(target, fb);
+}
+
+// 每帧（eglSwapBuffers 里）：把小 FBO 拉伸到全屏
+static void applyRenderScale(int W, int H) {
+    if (g_renderScale >= 0.999f || !g_scaleFBO) return;
+    GLint saveRead = 0, saveDraw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &saveRead);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &saveDraw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_scaleFBO);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, g_scaleW, g_scaleH, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);  // 恢复默认 framebuffer（否则 ImGui 画进小 FBO，球/面板消失）
+}
+
+// ---- 配置读写 ----
+static const char* kGfxConfig = "/storage/emulated/0/games/com.mojang/graphics_config.txt";
+static void graphicsLoadConfig() {
+    FILE* f = fopen(kGfxConfig, "r");
+    if (!f) return;
+    char line[64];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, "vsync=", 6) == 0) g_vsync = (atoi(line + 6) != 0);
+        else if (strncmp(line, "scale=", 6) == 0) g_renderScale = (float)atof(line + 6);
+    }
+    fclose(f);
+}
+static void graphicsSaveConfig() {
+    FILE* f = fopen(kGfxConfig, "w");
+    if (!f) return;
+    fprintf(f, "vsync=%d\n", g_vsync ? 1 : 0);
+    fprintf(f, "scale=%f\n", g_renderScale);
+    fclose(f);
+}
+
+static void my_glViewport(GLint x, GLint y, GLsizei w, GLsizei h) {
+    if (g_renderScale > 0.05f && g_renderScale < 0.999f) {
+        w = (GLsizei)((float)w * g_renderScale);
+        h = (GLsizei)((float)h * g_renderScale);
+    }
+    if (o_glViewport) o_glViewport(x, y, w, h);
+}
 
 using eglSwapBuffers_ = EGLBoolean(*)(EGLDisplay display, EGLSurface surface);
 static eglSwapBuffers_ o_eglSwapBuffers = nullptr;
@@ -48,6 +315,13 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
     if (currentContext == EGL_NO_CONTEXT) {
         if (o_eglSwapBuffers == nullptr) o_eglSwapBuffers = (eglSwapBuffers_)dlsym(RTLD_NEXT, "eglSwapBuffers");
         return o_eglSwapBuffers ? o_eglSwapBuffers(display, surface) : EGL_FALSE;
+    }
+
+    static int s_lastVsync = -1;
+    int vsyncVal = g_vsync ? 1 : 0;
+    if (s_lastVsync != vsyncVal) {
+        s_lastVsync = vsyncVal;
+        eglSwapInterval(display, vsyncVal);
     }
 
     if (currentContext != lastContext) {
@@ -74,12 +348,31 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
             ImGui::StyleColorsDark();
             ImGuiStyle *style = &ImGui::GetStyle();
-            style->FramePadding = ImVec2(5, 5);
-            style->WindowRounding = 3.0f;
-            style->ScrollbarRounding = 2.0f;
-            style->FrameRounding = 2.0f;
-            style->GrabRounding = 2.0f;
+            // 毛玻璃感：半透明 + 圆角
+            style->FramePadding = ImVec2(8, 6);
+            style->WindowRounding = 14.0f;
+            style->ChildRounding = 10.0f;
+            style->FrameRounding = 8.0f;
+            style->PopupRounding = 8.0f;
+            style->ScrollbarRounding = 8.0f;
+            style->GrabRounding = 8.0f;
+            style->WindowBorderSize = 0.0f;
             style->ScaleAllSizes(2.3f);
+
+            ImVec4* colors = style->Colors;
+            colors[ImGuiCol_WindowBg]        = ImVec4(0.10f, 0.12f, 0.16f, 0.72f);
+            colors[ImGuiCol_TitleBg]         = ImVec4(0.10f, 0.12f, 0.16f, 0.55f);
+            colors[ImGuiCol_TitleBgActive]   = ImVec4(0.15f, 0.18f, 0.24f, 0.85f);
+            colors[ImGuiCol_TitleBgCollapsed]= ImVec4(0.10f, 0.12f, 0.16f, 0.55f);
+            colors[ImGuiCol_FrameBg]         = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
+            colors[ImGuiCol_FrameBgHovered]  = ImVec4(1.0f, 1.0f, 1.0f, 0.14f);
+            colors[ImGuiCol_FrameBgActive]   = ImVec4(1.0f, 1.0f, 1.0f, 0.20f);
+            colors[ImGuiCol_Button]          = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
+            colors[ImGuiCol_ButtonHovered]   = ImVec4(1.0f, 1.0f, 1.0f, 0.18f);
+            colors[ImGuiCol_ButtonActive]    = ImVec4(1.0f, 1.0f, 1.0f, 0.25f);
+            colors[ImGuiCol_Header]          = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
+            colors[ImGuiCol_HeaderHovered]   = ImVec4(1.0f, 1.0f, 1.0f, 0.16f);
+            colors[ImGuiCol_HeaderActive]    = ImVec4(1.0f, 1.0f, 1.0f, 0.20f);
 
             ImFontConfig fontConf;
             fontConf.FontDataOwnedByAtlas = false;
@@ -110,29 +403,95 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
 
-        ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_FirstUseEver);
-        ImGui::Begin("MCPE Mod Menu");
-        ImGui::Text("FPS: %.1f", io.Framerate);
-        ImGui::Text("Resolution: %dx%d", imgui_Width, imgui_Height);
-        static char text[32] = "Text";
+        SpineProcessAutoLoad();  // 启动时自动加载记住的 Spine
 
-        if (ImGuiIME::InputText("Input", text, sizeof(text))) {
-            LOGD("Input: %s", text);
+        static bool s_showMenu = false;
+        static int s_category = 0;  // 0=Spine, 1=Mod, 2=其它
+
+        // ---------- FPS（固定屏幕左上角，不跟随面板）----------
+        {
+            ImGui::SetNextWindowPos(ImVec2(6.0f, 6.0f), ImGuiCond_Always);
+            ImGui::Begin("##fps", nullptr,
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing);
+            ImGui::TextColored(ImVec4(0.6f, 1.0f, 0.6f, 1.0f), "FPS: %.1f", io.Framerate);
+            ImGui::End();
         }
 
-        if (ImGui::Button("收起键盘")) {
-            ImGuiIME::HideKeyboard();
+        // ---------- By Bochs（右下角，始终显示，彩色渐变）----------
+        {
+            const char* bt = "By Bochs";
+            int n = (int)strlen(bt);
+            float bw = n * 11.0f;
+            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width - bw - 14.0f, (float)imgui_Height - 30.0f), ImGuiCond_Always);
+            ImGui::Begin("##bochs", nullptr,
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
+            for (int i = 0; i < n; i++) {
+                float t = (n > 1) ? (float)i / (float)(n - 1) : 0.0f;
+                ImVec4 c = ImColor::HSV(t, 0.85f, 1.0f).Value;
+                char ch[2] = { bt[i], 0 };
+                ImGui::TextColored(c, "%s", ch);
+                if (i < n - 1) ImGui::SameLine(0.0f, 0.0f);
+            }
+            ImGui::End();
         }
 
-        if (ImGui::Button("Test")) {
-            auto* mcc = MinecraftClient::getInstance();
-            auto* guiData = mcc->getGuiData();
-            if (guiData) guiData->displayClientMessage("Hello World");
+        // ---------- 悬浮球（屏幕顶部居中）----------
+        {
+            float bs = 60.0f;
+            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width * 0.5f - bs * 0.5f, 6.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(bs, bs), ImGuiCond_Always);
+            ImGui::Begin("##ball", nullptr,
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoBackground);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, bs * 0.5f);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.45f, 0.95f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.55f, 1.00f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.35f, 0.80f, 1.00f));
+            if (ImGui::Button("M", ImVec2(bs - 8.0f, bs - 8.0f))) s_showMenu = !s_showMenu;
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar();
+            ImGui::End();
         }
 
-        ImGui::End();
+        // ---------- 居中面板 ----------
+        if (s_showMenu) {
+            float pw = (float)imgui_Width * 0.92f;
+            float ph = (float)imgui_Height * 0.62f;
+            ImGui::SetNextWindowPos(ImVec2(((float)imgui_Width - pw) * 0.5f, ((float)imgui_Height - ph) * 0.5f), ImGuiCond_Appearing);
+            ImGui::SetNextWindowSize(ImVec2(pw, ph), ImGuiCond_Appearing);
+            ImGui::Begin("MOD MENU", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
+
+            // 左侧分类
+            ImGui::BeginChild("##leftcat", ImVec2(150.0f, 0.0f), true);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            if (ImGui::Selectable("Spine 天空盒", s_category == 0)) s_category = 0;
+            ImGui::Separator();
+            if (ImGui::Selectable("Mod", s_category == 1)) s_category = 1;
+            ImGui::Separator();
+            if (ImGui::Selectable("其它", s_category == 2)) s_category = 2;
+            ImGui::EndChild();
+
+            ImGui::SameLine();
+
+            // 右侧内容
+            ImGui::BeginChild("##rightcontent", ImVec2(0.0f, 0.0f), true);
+            if (s_category == 0) DrawSpinePanel();
+            else if (s_category == 1) ModDrawUI();
+            else DrawOtherPanel();
+            ImGui::EndChild();
+
+            ImGui::End();
+        }
+
+        applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
 
         ImGui::Render();
+
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
 
@@ -172,6 +531,10 @@ bool ImGui_HandleInput(AInputEvent *event) {
 void *main_thread(void *) {
     xhook_register("libminecraftpe.so", "eglSwapBuffers", (void *)f_eglSwapBuffers,
                    (void **)&o_eglSwapBuffers);
+    xhook_register("libminecraftpe.so", "glViewport", (void *)my_glViewport,
+                   (void **)&o_glViewport);
+    xhook_register("libminecraftpe.so", "glBindFramebuffer", (void *)my_glBindFramebuffer,
+                   (void **)&o_glBindFramebuffer);
     xhook_refresh(1);
     pthread_exit(nullptr);
 }

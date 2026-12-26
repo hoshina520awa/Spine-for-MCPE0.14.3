@@ -159,6 +159,8 @@ static ImGuiKey ImGui_ImplAndroid_KeyCodeToImGuiKey(int32_t key_code)
 int32_t ImGui_ImplAndroid_HandleInputEvent(const AInputEvent* input_event)
 {
     ImGuiIO& io = ImGui::GetIO();
+    static float s_touchLastX = 0.0f, s_touchLastY = 0.0f;
+    static bool  s_touchDown = false;
     int32_t event_type = AInputEvent_getType(input_event);
     switch (event_type)
     {
@@ -228,8 +230,12 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(const AInputEvent* input_event)
             int tool_type = AMotionEvent_getToolType(input_event, event_pointer_index);
             if (tool_type == AMOTION_EVENT_TOOL_TYPE_FINGER || tool_type == AMOTION_EVENT_TOOL_TYPE_UNKNOWN)
             {
-                io.AddMousePosEvent(AMotionEvent_getX(input_event, event_pointer_index), AMotionEvent_getY(input_event, event_pointer_index));
+                float x = AMotionEvent_getX(input_event, event_pointer_index);
+                float y = AMotionEvent_getY(input_event, event_pointer_index);
+                io.AddMousePosEvent(x, y);
                 io.AddMouseButtonEvent(0, event_action == AMOTION_EVENT_ACTION_DOWN);
+                s_touchDown = (event_action == AMOTION_EVENT_ACTION_DOWN);
+                if (s_touchDown) { s_touchLastX = x; s_touchLastY = y; }
             }
             break;
         }
@@ -243,9 +249,27 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(const AInputEvent* input_event)
             break;
         }
         case AMOTION_EVENT_ACTION_HOVER_MOVE: // Hovering: Tool moves while NOT pressed (such as a physical mouse)
-        case AMOTION_EVENT_ACTION_MOVE:       // Touch pointer moves while DOWN
             io.AddMousePosEvent(AMotionEvent_getX(input_event, event_pointer_index), AMotionEvent_getY(input_event, event_pointer_index));
             break;
+        case AMOTION_EVENT_ACTION_MOVE:       // Touch pointer moves while DOWN
+        {
+            float x = AMotionEvent_getX(input_event, event_pointer_index);
+            float y = AMotionEvent_getY(input_event, event_pointer_index);
+            io.AddMousePosEvent(x, y);
+            if (s_touchDown) {
+                float dx = x - s_touchLastX;
+                float dy = y - s_touchLastY;
+                float adx = dx < 0.0f ? -dx : dx;
+                float ady = dy < 0.0f ? -dy : dy;
+                // 竖直滑动为主 → 当作滚轮滚动列表（手指上滑=向下滚，内容跟手）
+                if (ady > adx && ady > 4.0f) {
+                    io.MouseWheel += dy * 0.05f;
+                }
+                s_touchLastX = x;
+                s_touchLastY = y;
+            }
+            break;
+        }
         case AMOTION_EVENT_ACTION_SCROLL:
             io.AddMouseWheelEvent(AMotionEvent_getAxisValue(input_event, AMOTION_EVENT_AXIS_HSCROLL, event_pointer_index), AMotionEvent_getAxisValue(input_event, AMOTION_EVENT_AXIS_VSCROLL, event_pointer_index));
             break;

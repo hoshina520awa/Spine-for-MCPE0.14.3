@@ -14,6 +14,7 @@
 #include "ImGuiInputIME.h"
 #include "ImguiInput.h"
 #include "ImguiManager.h"
+#include "ModMenu.h"
 #include <string>
 #include <sstream>
 #include <Includes/obfuscate.h>
@@ -36,22 +37,48 @@
 #include <algorithm>
 #include <elf.h>
 #include <link.h>
-#include <cstring>
 #include <dlfcn.h>
 #include <new>
 #include <thread>
+#include <GLES2/gl2.h>
 
+// ==========================================
+// Spine 加载 / 渲染 / 天空盒替换（见 SpineMain.h/.cpp）
+// ==========================================
+#include "SpineMain.h"
 
+// 用于存放所有日志的字符串
+std::string g_Logs = "";
+
+// 自定义日志函数，既打印到 logcat，也存到内存里
+void AddLog(const char* format, ...) {
+    char buffer[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+
+    LOGD("%s", buffer);
+    g_Logs += buffer;
+    g_Logs += "\n";
+
+    // 同时写入到本地文件，方便你直接去文件管理器看
+    FILE* f = fopen("/storage/emulated/0/games/com.mojang/spine_debug.txt", "a");
+    if (f) {
+        fprintf(f, "%s\n", buffer);
+        fclose(f);
+    }
+}
+
+// ==========================================
+// 底包原有代码
+// ==========================================
 JavaVM *Main::vm = nullptr;
 unsigned long Main::baseAddress = 0L;
 
 int shadowhook_hook_func_addr(void *symbol, void *replace, void **result) {
     MSHookFunction(symbol, replace, result);
-    if (result != nullptr) {
-        return true;
-    } else {
-        return false;
-    }
+    return (result != nullptr);
 }
 
 template<typename T>
@@ -59,8 +86,7 @@ T *getSymbolArray(const char *symbol_name) {
     void *handle = dlopen("libminecraftpe.so", RTLD_LAZY);
     void *symbol_address = dlsym(handle, symbol_name);
     if (!symbol_address)return nullptr;
-    T *array_pointer = reinterpret_cast<T *>(symbol_address);
-    return array_pointer;
+    return reinterpret_cast<T *>(symbol_address);
 }
 
 void PacketSend(Packet *packet) {
@@ -69,7 +95,6 @@ void PacketSend(Packet *packet) {
     PacketSender *packetsend = minecraft->getPacketSender();
     packetsend->send(*packet);
 }
-
 
 void SendMessage(std::string message) {
     MinecraftClient *minecraftGame = MinecraftClient::getInstance();
@@ -113,12 +138,10 @@ void SendUseItem(int x, int y, int z, int face, float px, float py, float pz) {
     *(float *) (p + 44) = 0.5f;
     *(float *) (p + 48) = 0.5f;
     *(float *) (p + 52) = 0.5f;
-    *(short *) (p + 56) = 0;//TODO write ItemInstance
+    *(short *) (p + 56) = 0;
     *(int *) (p + 76) = -1;
     PacketSend((Packet *) pkt);
 }
-
-
 
 std::unordered_map<Entity *, EntityUniqueID> getAllPlayer() {
     std::unordered_map<Entity *, EntityUniqueID> result;
@@ -168,20 +191,12 @@ EntityUniqueID SpawnEntity(float x, float y, float z, int type) {
     } else {
         entity = EntityFactory::CreateEntity((EntityType) type, *player->getRegion());
     }
-
-    if (entity == nullptr) {
-        return -1;
-    }
+    if (entity == nullptr) return -1;
     Entity *e = entity.get();
     e->setPos(pos);
-
-    if (type != 93) {
-        level->addEntity(std::move(entity));
-    } else {
-        level->addGlobalEntity(std::move(entity));
-    }
-    EntityUniqueID id = e->getUniqueID();
-    return id;
+    if (type != 93) level->addEntity(std::move(entity));
+    else level->addGlobalEntity(std::move(entity));
+    return e->getUniqueID();
 }
 
 void AddEffect(int potionId, int duration, int amplifier, bool ambient, bool showParticles) {
@@ -196,43 +211,40 @@ void AddEffect(int potionId, int duration, int amplifier, bool ambient, bool sho
     player->addEffect(effect);
 }
 
+// ==========================================
+// 初始化
+// ==========================================
 jint JNI_OnLoad(JavaVM *vm, void *unused) {
     Main::vm = vm;
     JNIEnv *env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        LOGE("JNI_VERSION is not 1.6");
         return JNI_ERR;
     }
     Main::baseAddress = Main::findLibBaseAddress("libminecraftpe.so");
 
     const char *init_method_name = "_ZN15MinecraftClient4initEv";
     void *init_method_address = Main::findSymbol(init_method_name);
-    if (!init_method_address) {
-        LOGE("Failed to find init method address");
-        return JNI_ERR;
-    }
+    if (!init_method_address) return JNI_ERR;
 
-    if (shadowhook_hook_func_addr(
-            init_method_address,
-            (void *) MinecraftClient::_initMinecraftClient,
-            (void **) &MinecraftClient::_initMinecraftClientOrigin)) {
-
-        std::ostringstream oss;
-        oss << "Hook Successfully, pid=" << Main::myPid()
-            << ", baseAddress=0x" << Main::toHexString(Main::baseAddress);
-        LOGD(oss.str().c_str());
-
+    if (shadowhook_hook_func_addr(init_method_address, (void *) MinecraftClient::_initMinecraftClient, (void **) &MinecraftClient::_initMinecraftClientOrigin)) {
+        AddLog("Hook Successfully, baseAddress=0x%s", Main::toHexString(Main::baseAddress).c_str());
         ImGuiIME::Init(vm);
-
-        mBlocks = getSymbolArray<Block *>("_ZN5Block7mBlocksE");
-        mItems = getSymbolArray<Item *>("_ZN4Item6mItemsE");
-
+        
+        mBlocks = getSymbolArray<::Block *>("_ZN5Block7mBlocksE");
+        mItems = getSymbolArray<::Item *>("_ZN4Item6mItemsE");
     } else {
-        std::ostringstream oss;
-        oss << "Hook Failed, pid=" << Main::myPid()
-            << ", baseAddress=0x" << Main::toHexString(Main::baseAddress);
-        LOGD(oss.str().c_str());
+        AddLog("Hook Failed!");
     }
+
+    // 清空旧的 debug 文件
+    FILE* f = fopen("/storage/emulated/0/games/com.mojang/spine_debug.txt", "w");
+    if (f) fclose(f);
+
+    SpineHookTitleScreen();
+    SpineLoadConfig();
+    ModLoadConfig();
+    ModHookSprint();
+    ModHookBobHurt();
 
     GL_Hook_Init();
     initImGuiInput();
@@ -261,13 +273,8 @@ unsigned long Main::findLibBaseAddress(std::string libName) {
     std::ifstream ifstream;
     std::ostringstream ostringstream;
     ostringstream << "/proc/" << pid << "/maps";
-
     ifstream.open(ostringstream.str(), std::ios::in);
-    if (ifstream.bad() || !ifstream.is_open()) {
-        ifstream.close();
-        return 0L;
-    }
-
+    if (ifstream.bad() || !ifstream.is_open()) return 0L;
     unsigned long localBaseAddress = 0L;
     std::string line;
     while (getline(ifstream, line)) {
@@ -276,9 +283,7 @@ unsigned long Main::findLibBaseAddress(std::string libName) {
             break;
         }
     }
-
     ifstream.close();
-    ostringstream.clear();
     return localBaseAddress;
 }
 
@@ -286,28 +291,16 @@ static int mem_patch(const void *addr, const void *data, size_t len) {
     long page = sysconf(_SC_PAGESIZE);
     uintptr_t start = (uintptr_t) addr & ~(page - 1);
     size_t len2 = ((uintptr_t) addr + len - start + page - 1) & ~(page - 1);
-
-    if (mprotect((void *) start, len2, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        return -1;
-    }
-
+    if (mprotect((void *) start, len2, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return -1;
     int fd = open("/proc/self/mem", O_RDWR);
-    if (fd < 0) {
-        return -1;
-    }
-
+    if (fd < 0) return -1;
     if (pwrite64(fd, data, len, (uintptr_t) addr) != (ssize_t) len) {
-        close(fd);
-        return -1;
+        close(fd); return -1;
     }
-
     unsigned char verify[len];
-    if (pread64(fd, verify, len, (uintptr_t) addr) != (ssize_t) len ||
-        memcmp(verify, data, len) != 0) {
-        close(fd);
-        return -1;
+    if (pread64(fd, verify, len, (uintptr_t) addr) != (ssize_t) len || memcmp(verify, data, len) != 0) {
+        close(fd); return -1;
     }
-
     close(fd);
     msync((void *) start, len2, MS_INVALIDATE);
     __builtin___clear_cache((char *) addr, (char *) addr + len);
@@ -316,33 +309,16 @@ static int mem_patch(const void *addr, const void *data, size_t len) {
 
 void *Main::findSymbol(const char *symbol_name) {
     void *handle = dlopen("libminecraftpe.so", RTLD_LAZY);
-    if (!handle) {
-        return nullptr;
-    }
-
+    if (!handle) return nullptr;
     void *symbol_address = dlsym(handle, symbol_name);
-    if (!symbol_address) {
-        dlclose(handle);
-        return nullptr;
-    }
-
     dlclose(handle);
     return symbol_address;
 }
 
 void *Main::findSymbol2(const char *symbol_name, const char *lib_name) {
-
     void *handle = dlopen(lib_name, RTLD_LAZY);
-    if (!handle) {
-        return nullptr;
-    }
-
+    if (!handle) return nullptr;
     void *symbol_address = dlsym(handle, symbol_name);
-    if (!symbol_address) {
-        dlclose(handle);
-        return nullptr;
-    }
-
     dlclose(handle);
     return symbol_address;
 }
@@ -350,43 +326,27 @@ void *Main::findSymbol2(const char *symbol_name, const char *lib_name) {
 jobject Main::getApplication() {
     JNIEnv *env = currentEnv();
     jclass activityThreadClass = env->FindClass("android/app/ActivityThread");
-    jmethodID currentActivityThreadMethod = env->GetStaticMethodID(activityThreadClass,
-                                                                   "currentActivityThread",
-                                                                   "()Landroid/app/ActivityThread;");
-    jobject activityThread = env->CallStaticObjectMethod(activityThreadClass,
-                                                         currentActivityThreadMethod);
-    jmethodID getApplicationMethod = env->GetMethodID(activityThreadClass,
-                                                      "getApplication",
-                                                      "()Landroid/app/Application;");
-    jobject application = env->CallObjectMethod(activityThread, getApplicationMethod);
-    return application;
+    jmethodID currentActivityThreadMethod = env->GetStaticMethodID(activityThreadClass, "currentActivityThread", "()Landroid/app/ActivityThread;");
+    jobject activityThread = env->CallStaticObjectMethod(activityThreadClass, currentActivityThreadMethod);
+    jmethodID getApplicationMethod = env->GetMethodID(activityThreadClass, "getApplication", "()Landroid/app/Application;");
+    return env->CallObjectMethod(activityThread, getApplicationMethod);
 }
 
 jobject Main::getCurrentActivity() {
     JNIEnv *env = currentEnv();
     jclass activityThreadClass = env->FindClass("android/app/ActivityThread");
-    jmethodID currentActivityThreadMethod = env->GetStaticMethodID(activityThreadClass,
-                                                                   "currentActivityThread",
-                                                                   "()Landroid/app/ActivityThread;");
-    jobject activityThread = env->CallStaticObjectMethod(activityThreadClass,
-                                                         currentActivityThreadMethod);
-
-    jmethodID getTopActivityMethod = env->GetMethodID(activityThreadClass,
-                                                      "getTopActivity",
-                                                      "()Landroid/app/Activity;");
-    jobject activity = env->CallObjectMethod(activityThread, getTopActivityMethod);
-    return activity;
+    jmethodID currentActivityThreadMethod = env->GetStaticMethodID(activityThreadClass, "currentActivityThread", "()Landroid/app/ActivityThread;");
+    jobject activityThread = env->CallStaticObjectMethod(activityThreadClass, currentActivityThreadMethod);
+    jmethodID getTopActivityMethod = env->GetMethodID(activityThreadClass, "getTopActivity", "()Landroid/app/Activity;");
+    return env->CallObjectMethod(activityThread, getTopActivityMethod);
 }
-
 
 void Main::showToast(std::string message) {
     JNIEnv *env = currentEnv();
     jclass toastClass = env->FindClass("android/widget/Toast");
-    jmethodID makeTextMethod = env->GetStaticMethodID(toastClass, "makeText",
-                                                      "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;");
+    jmethodID makeTextMethod = env->GetStaticMethodID(toastClass, "makeText", "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;");
     jstring messageStr = env->NewStringUTF(message.c_str());
-    jobject toast = env->CallStaticObjectMethod(toastClass, makeTextMethod,
-                                                getApplication(), messageStr, 0);
+    jobject toast = env->CallStaticObjectMethod(toastClass, makeTextMethod, getApplication(), messageStr, 0);
     jmethodID showMethod = env->GetMethodID(toastClass, "show", "()V");
     env->CallVoidMethod(toast, showMethod);
 }
@@ -397,44 +357,32 @@ std::string Main::getApplicationPath() {
     try {
         jobject context = getApplication();
         if (!context) return "";
-
         jclass contextClass = env->GetObjectClass(context);
         if (!contextClass) return "";
-
-        jmethodID getAppInfoMethod = env->GetMethodID(
-                contextClass, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+        jmethodID getAppInfoMethod = env->GetMethodID(contextClass, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
         if (!getAppInfoMethod) return "";
-
         jobject appInfo = env->CallObjectMethod(context, getAppInfoMethod);
         if (!appInfo) return "";
-
         jclass appInfoClass = env->GetObjectClass(appInfo);
         if (!appInfoClass) return "";
-
-        jfieldID sourceDirField = env->GetFieldID(
-                appInfoClass, "sourceDir", "Ljava/lang/String;");
+        jfieldID sourceDirField = env->GetFieldID(appInfoClass, "sourceDir", "Ljava/lang/String;");
         if (!sourceDirField) return "";
-
         jstring sourceDir = (jstring) env->GetObjectField(appInfo, sourceDirField);
         if (!sourceDir) return "";
-
         const char *path = env->GetStringUTFChars(sourceDir, nullptr);
         std::string result(path ? path : "");
         if (path) {
             env->ReleaseStringUTFChars(sourceDir, path);
         }
-
         env->DeleteLocalRef(contextClass);
         env->DeleteLocalRef(appInfo);
         env->DeleteLocalRef(appInfoClass);
         env->DeleteLocalRef(sourceDir);
-
         return result;
     } catch (...) {
         return "";
     }
 }
-
 
 std::string Main::toHexString(long value) {
     std::ostringstream ostringstream;
