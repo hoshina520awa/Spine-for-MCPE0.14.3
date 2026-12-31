@@ -70,6 +70,16 @@ static void hook_genOpt(void* self) {
     }
 }
 
+typedef void (*SetScreenTypeFn)(void* self, int type);
+static SetScreenTypeFn o_setScreenType = nullptr;
+bool g_screenChanged = false;
+double g_transitionStart = -1.0;
+
+static void hook_setScreenType(void* self, int type) {
+    g_screenChanged = true;
+    if (o_setScreenType) o_setScreenType(self, type);
+}
+
 void ScreenHook() {
     g_optionsVtable = Main::findSymbol("_ZTV13OptionsScreen");
     void* sym = Main::findSymbol("_ZN10ScreenView4tickEii");
@@ -82,6 +92,10 @@ void ScreenHook() {
     void* gensym = Main::findSymbol("_ZN13OptionsScreen21generateOptionScreensEv");
     if (gensym && shadowhook_hook_func_addr(gensym, (void*)hook_genOpt, (void**)&o_genOpt)) {
         AddLog("[UI] 已钩挂 generateOptionScreens（写 setting_screenlog.txt）");
+    }
+    void* stsym = Main::findSymbol("_ZN13ScreenChooser13setScreenTypeE12UIScreenType");
+    if (stsym && shadowhook_hook_func_addr(stsym, (void*)hook_setScreenType, (void**)&o_setScreenType)) {
+        AddLog("[UI] 已钩挂 setScreenType（屏幕切换过渡）");
     }
 }
 // ==========================================
@@ -508,6 +522,12 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         g_isSettingsScreen = false;
         if (onSettingsScreen) s_showMenu = true;  // 设置界面时自动打开面板
 
+        // 屏幕切换：触发淡入过渡
+        if (g_screenChanged) {
+            g_screenChanged = false;
+            g_transitionStart = ImGui::GetTime();
+        }
+
         // ---- 动画 ----
         iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
         iam_ease_desc ezBack; ezBack.type = iam_ease_out_back; ezBack.p0 = 1.7f; ezBack.p1 = ezBack.p2 = ezBack.p3 = 0.0f;
@@ -646,6 +666,21 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::End();
             ImGui::PopStyleColor();
             ImGui::PopStyleVar(2);
+        }
+
+        // 屏幕切换过渡动画：全屏黑幕渐隐（smoothstep）
+        if (g_transitionStart >= 0.0) {
+            float t = (float)(ImGui::GetTime() - g_transitionStart);
+            float dur = 0.35f;
+            if (t >= dur) {
+                g_transitionStart = -1.0;
+            } else {
+                float k = t / dur;
+                float alpha = 1.0f - k * k * (3.0f - 2.0f * k);
+                ImGui::GetForegroundDrawList()->AddRectFilled(
+                    ImVec2(0.0f, 0.0f), ImVec2((float)imgui_Width, (float)imgui_Height),
+                    ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, alpha)));
+            }
         }
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
