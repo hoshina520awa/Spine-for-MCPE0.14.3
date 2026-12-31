@@ -47,7 +47,9 @@ static void* g_optionsVtable = nullptr;
 typedef void (*ScreenTickFn)(void* self, int a, int b);
 static ScreenTickFn o_screenTick = nullptr;
 
+static int g_tickCalls = 0;
 static void hook_screenTick(void* self, int a, int b) {
+    if (g_tickCalls < 5) { AddLog("[UI] tick被调用 self=%p", self); g_tickCalls++; }
     if (g_optionsVtable && *(void**)self == g_optionsVtable) {
         g_isSettingsScreen = true;
     }
@@ -77,11 +79,15 @@ static void* g_currentScreen = nullptr;
 static void* g_prevScreen = nullptr;
 double g_transitionStart = -1.0;
 
+static int g_renderCalls = 0;
+static int g_setupCalls = 0;
 static void hook_render(void* self, void* ctx) {
+    if (g_renderCalls < 5) { AddLog("[UI] render被调用 self=%p", self); g_renderCalls++; }
     g_currentScreen = self;
     if (o_render) o_render(self, ctx);
 }
 static void hook_setupRender(void* self, void* ctx) {
+    if (g_setupCalls < 5) { AddLog("[UI] setupAndRender被调用 self=%p", self); g_setupCalls++; }
     g_currentScreen = self;
     if (o_setupRender) o_setupRender(self, ctx);
 }
@@ -534,6 +540,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         // 屏幕切换：检测顶层屏幕变化，触发淡入过渡（全局）
         if (g_currentScreen && g_currentScreen != g_prevScreen) {
+            AddLog("[UI] 屏幕切换: %p -> %p（触发过渡）", g_prevScreen, g_currentScreen);
             g_prevScreen = g_currentScreen;
             g_transitionStart = ImGui::GetTime();
         }
