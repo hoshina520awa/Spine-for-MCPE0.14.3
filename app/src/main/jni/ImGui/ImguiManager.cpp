@@ -31,6 +31,17 @@
 #include <vector>
 
 // ============ 设置界面检测（把 Mod 选项放进 MC 设置）============
+static void SettingLog(const char* fmt, ...) {
+    FILE* f = fopen("/storage/emulated/0/games/com.mojang/setting_screenlog.txt", "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputs("\n", f);
+    fclose(f);
+}
+
 bool g_isSettingsScreen = false;
 static void* g_optionsVtable = nullptr;
 typedef void (*ScreenTickFn)(void* self, int a, int b);
@@ -43,18 +54,19 @@ static void hook_screenTick(void* self, int a, int b) {
     if (o_screenTick) o_screenTick(self, a, b);
 }
 
-typedef void (*OptionsInitFn)(void* self);
-static OptionsInitFn o_optionsInit = nullptr;
+typedef void (*GenOptFn)(void* self);
+static GenOptFn o_genOpt = nullptr;
 
-static void hook_optionsInit(void* self) {
-    if (o_optionsInit) o_optionsInit(self);
-    // 验证 pane vector 偏移：*(this+0x30) 是子对象，pane vector 在子对象 +0x8c/0x90
+static void hook_genOpt(void* self) {
+    if (o_genOpt) o_genOpt(self);
+    // 生成分类之后：读 pane vector（偏移 *(this+0x30) + 0x8c/0x90/0x94）
     void* sub = *(void**)((char*)self + 0x30);
     if (sub) {
         void* begin = *(void**)((char*)sub + 0x8c);
-        void* end = *(void**)((char*)sub + 0x90);
+        void* end   = *(void**)((char*)sub + 0x90);
+        void* cap   = *(void**)((char*)sub + 0x94);
         int count = (int)(((char*)end - (char*)begin) / 8);
-        AddLog("[UI] OptionsScreen init: sub=%p begin=%p end=%p pane数=%d", sub, begin, end, count);
+        SettingLog("generateOptionScreens: sub=%p begin=%p end=%p cap=%p pane数=%d", sub, begin, end, cap, count);
     }
 }
 
@@ -67,9 +79,9 @@ void ScreenHook() {
         return;
     }
     AddLog("[UI] 已钩挂 ScreenView::tick（检测设置界面）");
-    void* initsym = Main::findSymbol("_ZN13OptionsScreen4initEv");
-    if (initsym && shadowhook_hook_func_addr(initsym, (void*)hook_optionsInit, (void**)&o_optionsInit)) {
-        AddLog("[UI] 已钩挂 OptionsScreen::init（验证 pane 结构）");
+    void* gensym = Main::findSymbol("_ZN13OptionsScreen21generateOptionScreensEv");
+    if (gensym && shadowhook_hook_func_addr(gensym, (void*)hook_genOpt, (void**)&o_genOpt)) {
+        AddLog("[UI] 已钩挂 generateOptionScreens（写 setting_screenlog.txt）");
     }
 }
 // ==========================================
