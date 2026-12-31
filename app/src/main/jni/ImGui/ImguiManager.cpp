@@ -70,14 +70,20 @@ static void hook_genOpt(void* self) {
     }
 }
 
-typedef void (*SetScreenTypeFn)(void* self, int type);
-static SetScreenTypeFn o_setScreenType = nullptr;
-bool g_screenChanged = false;
+typedef void (*RenderFn)(void* self, void* ctx);
+static RenderFn o_render = nullptr;
+static RenderFn o_setupRender = nullptr;
+static void* g_currentScreen = nullptr;
+static void* g_prevScreen = nullptr;
 double g_transitionStart = -1.0;
 
-static void hook_setScreenType(void* self, int type) {
-    g_screenChanged = true;
-    if (o_setScreenType) o_setScreenType(self, type);
+static void hook_render(void* self, void* ctx) {
+    g_currentScreen = self;
+    if (o_render) o_render(self, ctx);
+}
+static void hook_setupRender(void* self, void* ctx) {
+    g_currentScreen = self;
+    if (o_setupRender) o_setupRender(self, ctx);
 }
 
 void ScreenHook() {
@@ -93,9 +99,13 @@ void ScreenHook() {
     if (gensym && shadowhook_hook_func_addr(gensym, (void*)hook_genOpt, (void**)&o_genOpt)) {
         AddLog("[UI] 已钩挂 generateOptionScreens（写 setting_screenlog.txt）");
     }
-    void* stsym = Main::findSymbol("_ZN13ScreenChooser13setScreenTypeE12UIScreenType");
-    if (stsym && shadowhook_hook_func_addr(stsym, (void*)hook_setScreenType, (void**)&o_setScreenType)) {
-        AddLog("[UI] 已钩挂 setScreenType（屏幕切换过渡）");
+    void* r = Main::findSymbol("_ZN10ScreenView6renderER13ScreenContext");
+    if (r && shadowhook_hook_func_addr(r, (void*)hook_render, (void**)&o_render)) {
+        AddLog("[UI] 已钩挂 ScreenView::render（屏幕切换过渡）");
+    }
+    void* sr = Main::findSymbol("_ZN10ScreenView14setupAndRenderER15UIScreenContext");
+    if (sr && shadowhook_hook_func_addr(sr, (void*)hook_setupRender, (void**)&o_setupRender)) {
+        AddLog("[UI] 已钩挂 ScreenView::setupAndRender（屏幕切换过渡）");
     }
 }
 // ==========================================
@@ -522,9 +532,9 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         g_isSettingsScreen = false;
         if (onSettingsScreen) s_showMenu = true;  // 设置界面时自动打开面板
 
-        // 屏幕切换：触发淡入过渡
-        if (g_screenChanged) {
-            g_screenChanged = false;
+        // 屏幕切换：检测顶层屏幕变化，触发淡入过渡（全局）
+        if (g_currentScreen && g_currentScreen != g_prevScreen) {
+            g_prevScreen = g_currentScreen;
             g_transitionStart = ImGui::GetTime();
         }
 
