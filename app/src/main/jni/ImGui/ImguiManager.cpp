@@ -20,7 +20,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
 
 // ==========================================
 // Spine（加载 / 渲染 / 天空盒替换，见 SpineMain.h/.cpp）
@@ -31,24 +30,47 @@
 #include <string>
 #include <vector>
 
-// ============ 屏幕检测（接管 Play 主菜单）============
-bool g_isPlayScreen = false;
-typedef void (*PlayTickFn)(void* self);
-static PlayTickFn o_playTick = nullptr;
+// ============ 设置界面检测（把 Mod 选项放进 MC 设置）============
+bool g_isSettingsScreen = false;
+static void* g_optionsVtable = nullptr;
+typedef void (*ScreenTickFn)(void* self, int a, int b);
+static ScreenTickFn o_screenTick = nullptr;
 
-static void hook_playTick(void* self) {
-    g_isPlayScreen = true;
-    if (o_playTick) o_playTick(self);
+static void hook_screenTick(void* self, int a, int b) {
+    if (g_optionsVtable && *(void**)self == g_optionsVtable) {
+        g_isSettingsScreen = true;
+    }
+    if (o_screenTick) o_screenTick(self, a, b);
+}
+
+typedef void (*OptionsInitFn)(void* self);
+static OptionsInitFn o_optionsInit = nullptr;
+
+static void hook_optionsInit(void* self) {
+    if (o_optionsInit) o_optionsInit(self);
+    // 验证 pane vector 偏移：*(this+0x30) 是子对象，pane vector 在子对象 +0x8c/0x90
+    void* sub = *(void**)((char*)self + 0x30);
+    if (sub) {
+        void* begin = *(void**)((char*)sub + 0x8c);
+        void* end = *(void**)((char*)sub + 0x90);
+        int count = (int)(((char*)end - (char*)begin) / 8);
+        AddLog("[UI] OptionsScreen init: sub=%p begin=%p end=%p pane数=%d", sub, begin, end, count);
+    }
 }
 
 void ScreenHook() {
-    void* sym = Main::findSymbol("_ZN10PlayScreen4tickEv");
-    if (!sym) { AddLog("[UI] 找不到 PlayScreen::tick"); return; }
-    if (!shadowhook_hook_func_addr(sym, (void*)hook_playTick, (void**)&o_playTick)) {
-        AddLog("[UI] 钩挂 PlayScreen::tick 失败");
+    g_optionsVtable = Main::findSymbol("_ZTV13OptionsScreen");
+    void* sym = Main::findSymbol("_ZN10ScreenView4tickEii");
+    if (!sym) { AddLog("[UI] 找不到 ScreenView::tick"); return; }
+    if (!shadowhook_hook_func_addr(sym, (void*)hook_screenTick, (void**)&o_screenTick)) {
+        AddLog("[UI] 钩挂 ScreenView::tick 失败");
         return;
     }
-    AddLog("[UI] 已钩挂 PlayScreen::tick（接管主菜单）");
+    AddLog("[UI] 已钩挂 ScreenView::tick（检测设置界面）");
+    void* initsym = Main::findSymbol("_ZN13OptionsScreen4initEv");
+    if (initsym && shadowhook_hook_func_addr(initsym, (void*)hook_optionsInit, (void**)&o_optionsInit)) {
+        AddLog("[UI] 已钩挂 OptionsScreen::init（验证 pane 结构）");
+    }
 }
 // ==========================================
 
@@ -158,46 +180,6 @@ static void DrawSpinePanel() {
     } else {
         ImGui::TextColored(ImVec4(1, 0.7f, 0, 1), "当前文件夹没有 Spine 资源");
     }
-}
-
-// ============ 世界列表（接管 Play 主菜单）============
-static std::vector<std::pair<std::string, std::string>> g_worlds;  // (文件夹, 名字)
-static double g_worldsTime = 0.0;
-
-static void refreshWorlds() {
-    g_worlds.clear();
-    std::string dir = "/storage/emulated/0/games/com.mojang/minecraftWorlds";
-    DIR* d = opendir(dir.c_str());
-    if (!d) return;
-    struct dirent* e;
-    while ((e = readdir(d)) != nullptr) {
-        if (e->d_name[0] == '.') continue;
-        std::string folder = e->d_name;
-        std::string path = dir + "/" + folder + "/levelname.txt";
-        FILE* f = fopen(path.c_str(), "r");
-        char name[128] = { 0 };
-        if (f) { fread(name, 1, 127, f); fclose(f); }
-        g_worlds.push_back(std::make_pair(folder, name[0] ? std::string(name) : folder));
-    }
-    closedir(d);
-}
-
-static void DrawWorldsPanel() {
-    // 每 2 秒刷新一次列表
-    if (g_worldsTime == 0.0 || ImGui::GetTime() - g_worldsTime > 2.0) {
-        g_worldsTime = ImGui::GetTime();
-        refreshWorlds();
-    }
-    ImGui::TextColored(ImVec4(0.5f, 0.9f, 1.0f, 1.0f), "世界 (%d)", (int)g_worlds.size());
-    ImGui::Separator();
-    ImGui::BeginChild("##worlds", ImVec2(0.0f, -30.0f), true);
-    for (size_t i = 0; i < g_worlds.size(); i++) {
-        if (ImGui::Selectable(g_worlds[i].second.c_str(), false)) {
-            AddLog("[UI] 选中世界: %s (%s)", g_worlds[i].second.c_str(), g_worlds[i].first.c_str());
-        }
-    }
-    ImGui::EndChild();
-    if (ImGui::Button("刷新")) refreshWorlds();
 }
 
 static void DrawOtherPanel() {
@@ -509,13 +491,10 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         static int s_lastCategory = 0;
         static float s_catSwitchTime = -1.0f;
 
-        // 屏幕检测：读取本帧 Play 主菜单状态，然后重置
-        bool onPlayScreen = g_isPlayScreen;
-        g_isPlayScreen = false;
-        if (onPlayScreen) {
-            s_showMenu = true;  // 主菜单时自动打开面板
-            if (s_category == 2) s_category = 3;  // 默认显示"世界"分类
-        }
+        // 设置界面检测：读取本帧状态，然后重置
+        bool onSettingsScreen = g_isSettingsScreen;
+        g_isSettingsScreen = false;
+        if (onSettingsScreen) s_showMenu = true;  // 设置界面时自动打开面板
 
         // ---- 动画 ----
         iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
@@ -617,8 +596,8 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         // ---------- 居中面板（弹性缩放 + 下滑淡入）----------
         if (menuAlpha > 0.005f) {
-            float pw = onPlayScreen ? (float)imgui_Width * 0.96f : (float)imgui_Width * 0.92f;
-            float ph = onPlayScreen ? (float)imgui_Height * 0.90f : (float)imgui_Height * 0.62f;
+            float pw = (float)imgui_Width * 0.92f;
+            float ph = (float)imgui_Height * 0.62f;
             float scale = menuScale;
             float px = ((float)imgui_Width - pw * scale) * 0.5f;
             float py = ((float)imgui_Height - ph * scale) * 0.5f + (1.0f - menuAlpha) * 55.0f;
@@ -632,12 +611,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
             // 左侧分类
             ImGui::BeginChild("##leftcat", ImVec2(150.0f, 0.0f), true);
-            if (onPlayScreen) {
-                if (ImGui::Button("收起菜单")) s_showMenu = false;
-            }
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
-            if (ImGui::Selectable("世界", s_category == 3)) s_category = 3;
-            ImGui::Separator();
             if (ImGui::Selectable("Spine 天空盒", s_category == 0)) s_category = 0;
             ImGui::Separator();
             if (ImGui::Selectable("Mod", s_category == 1)) s_category = 1;
@@ -653,7 +627,6 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, catEase);
             if (s_category == 0) DrawSpinePanel();
             else if (s_category == 1) ModDrawUI();
-            else if (s_category == 3) DrawWorldsPanel();
             else DrawOtherPanel();
             ImGui::PopStyleVar();
             ImGui::EndChild();
