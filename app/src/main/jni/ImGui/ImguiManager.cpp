@@ -29,6 +29,26 @@
 #include "im_anim.h"
 #include <string>
 #include <vector>
+
+// ============ 屏幕检测（接管 Play 主菜单）============
+bool g_isPlayScreen = false;
+typedef void (*PlayTickFn)(void* self);
+static PlayTickFn o_playTick = nullptr;
+
+static void hook_playTick(void* self) {
+    g_isPlayScreen = true;
+    if (o_playTick) o_playTick(self);
+}
+
+void ScreenHook() {
+    void* sym = Main::findSymbol("_ZN10PlayScreen4tickEv");
+    if (!sym) { AddLog("[UI] 找不到 PlayScreen::tick"); return; }
+    if (!shadowhook_hook_func_addr(sym, (void*)hook_playTick, (void**)&o_playTick)) {
+        AddLog("[UI] 钩挂 PlayScreen::tick 失败");
+        return;
+    }
+    AddLog("[UI] 已钩挂 PlayScreen::tick（接管主菜单）");
+}
 // ==========================================
 
 
@@ -448,6 +468,11 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         static int s_lastCategory = 0;
         static float s_catSwitchTime = -1.0f;
 
+        // 屏幕检测：读取本帧 Play 主菜单状态，然后重置
+        bool onPlayScreen = g_isPlayScreen;
+        g_isPlayScreen = false;
+        if (onPlayScreen) s_showMenu = true;  // 主菜单时自动打开面板
+
         // ---- 动画 ----
         iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
         iam_ease_desc ezBack; ezBack.type = iam_ease_out_back; ezBack.p0 = 1.7f; ezBack.p1 = ezBack.p2 = ezBack.p3 = 0.0f;
@@ -548,8 +573,8 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         // ---------- 居中面板（弹性缩放 + 下滑淡入）----------
         if (menuAlpha > 0.005f) {
-            float pw = (float)imgui_Width * 0.92f;
-            float ph = (float)imgui_Height * 0.62f;
+            float pw = onPlayScreen ? (float)imgui_Width * 0.96f : (float)imgui_Width * 0.92f;
+            float ph = onPlayScreen ? (float)imgui_Height * 0.90f : (float)imgui_Height * 0.62f;
             float scale = menuScale;
             float px = ((float)imgui_Width - pw * scale) * 0.5f;
             float py = ((float)imgui_Height - ph * scale) * 0.5f + (1.0f - menuAlpha) * 55.0f;
@@ -563,6 +588,9 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
             // 左侧分类
             ImGui::BeginChild("##leftcat", ImVec2(150.0f, 0.0f), true);
+            if (onPlayScreen) {
+                if (ImGui::Button("收起菜单")) s_showMenu = false;
+            }
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
             if (ImGui::Selectable("Spine 天空盒", s_category == 0)) s_category = 0;
             ImGui::Separator();
