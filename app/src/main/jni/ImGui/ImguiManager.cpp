@@ -86,6 +86,13 @@ static void hook_render(void* self, void* ctx) {
     g_currentScreen = self;
     if (o_render) o_render(self, ctx);
 }
+typedef void (*PopScreenFn)(void* self, void* screen, int flag);
+static PopScreenFn o_popScreen = nullptr;
+bool g_screenChanged = false;
+static void hook_popScreen(void* self, void* screen, int flag) {
+    g_screenChanged = true;
+    if (o_popScreen) o_popScreen(self, screen, flag);
+}
 static void hook_setupRender(void* self, void* ctx) {
     if (g_setupCalls < 5) { AddLog("[UI] setupAndRender被调用 self=%p", self); g_setupCalls++; }
     g_currentScreen = self;
@@ -112,6 +119,10 @@ void ScreenHook() {
     void* sr = Main::findSymbol("_ZN10ScreenView14setupAndRenderER15UIScreenContext");
     if (sr && shadowhook_hook_func_addr(sr, (void*)hook_setupRender, (void**)&o_setupRender)) {
         AddLog("[UI] 已钩挂 ScreenView::setupAndRender（屏幕切换过渡）");
+    }
+    void* ps = Main::findSymbol("_ZN13ScreenChooser9popScreenER14AbstractScreeni");
+    if (ps && shadowhook_hook_func_addr(ps, (void*)hook_popScreen, (void**)&o_popScreen)) {
+        AddLog("[UI] 已钩挂 ScreenChooser::popScreen（屏幕切换过渡）");
     }
 }
 // ==========================================
@@ -539,9 +550,10 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         if (onSettingsScreen) s_showMenu = true;  // 设置界面时自动打开面板
 
         // 屏幕切换：检测顶层屏幕变化，触发淡入过渡（全局）
-        if (g_currentScreen && g_currentScreen != g_prevScreen) {
+        if (g_screenChanged || (g_currentScreen && g_currentScreen != g_prevScreen)) {
             AddLog("[UI] 屏幕切换: %p -> %p（触发过渡）", g_prevScreen, g_currentScreen);
             g_prevScreen = g_currentScreen;
+            g_screenChanged = false;
             g_transitionStart = ImGui::GetTime();
         }
 
@@ -688,15 +700,24 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         // 屏幕切换过渡动画：全屏黑幕渐隐（smoothstep）
         if (g_transitionStart >= 0.0) {
             float t = (float)(ImGui::GetTime() - g_transitionStart);
-            float dur = 0.35f;
+            float dur = 0.45f;
             if (t >= dur) {
                 g_transitionStart = -1.0;
             } else {
                 float k = t / dur;
                 float alpha = 1.0f - k * k * (3.0f - 2.0f * k);
-                ImGui::GetForegroundDrawList()->AddRectFilled(
-                    ImVec2(0.0f, 0.0f), ImVec2((float)imgui_Width, (float)imgui_Height),
-                    ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, alpha)));
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2((float)imgui_Width, (float)imgui_Height), ImGuiCond_Always);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, alpha));
+                ImGui::Begin("##fade", nullptr,
+                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
+                    ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing);
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar(2);
             }
         }
 
