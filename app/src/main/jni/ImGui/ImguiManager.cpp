@@ -141,6 +141,13 @@ static void hook_moveTick(void* self, void* player) {
     g_jumping = (*(unsigned char*)((char*)self + 0x43) != 0);
     if (o_moveTick) o_moveTick(self, player);
 }
+typedef void (*UpdateMoveVectorFn)(void* self, float x, float y);
+static UpdateMoveVectorFn o_updateMoveVector = nullptr;
+static void hook_updateMoveVector(void* self, float x, float y) {
+    g_moveX = x;
+    g_moveY = y;
+    if (o_updateMoveVector) o_updateMoveVector(self, x, y);
+}
 typedef void (*SwingFn)(void* self);
 static SwingFn o_swing = nullptr;
 static void hook_swing(void* self) {
@@ -160,6 +167,9 @@ void KeyDisplayHook() {
     void* mt = Main::findSymbol("_ZN16MoveInputHandler4tickER11LocalPlayer");
     if (mt && shadowhook_hook_func_addr(mt, (void*)hook_moveTick, (void**)&o_moveTick))
         AddLog("[UI] 已钩挂 MoveInputHandler::tick（按键显示）");
+    void* umv = Main::findSymbol("_ZN16MoveInputHandler17_updateMoveVectorEff");
+    if (umv && shadowhook_hook_func_addr(umv, (void*)hook_updateMoveVector, (void**)&o_updateMoveVector))
+        AddLog("[UI] 已钩挂 _updateMoveVector（移动检测）");
     void* sw = Main::findSymbol("_ZN11LocalPlayer5swingEv");
     if (sw && shadowhook_hook_func_addr(sw, (void*)hook_swing, (void**)&o_swing))
         AddLog("[UI] 已钩挂 LocalPlayer::swing（LMB）");
@@ -202,8 +212,8 @@ static void DrawKeyDisplay() {
     DrawKey(ImVec2(cx - s * 0.55f, lr), s * 1.1f, lmbL, LMB);
     DrawKey(ImVec2(cx + s * 0.55f, lr), s * 1.1f, rmbL, RMB);
     float ww = s * 2.6f;
-    DrawKey(ImVec2(cx, lr + s * 1.3f), ww, "————", g_sneaking);
-    DrawKey(ImVec2(cx, lr + s * 2.5f), ww, "JUMP", g_jumping);
+    DrawKey(ImVec2(cx, lr + s * 1.3f), ww, "————", g_jumping);
+    DrawKey(ImVec2(cx, lr + s * 2.5f), ww, "SHIFT", g_sneaking);
 }
 // ==========================================
 
