@@ -125,6 +125,116 @@ void ScreenHook() {
         AddLog("[UI] 已钩挂 ScreenChooser::popScreen（屏幕切换过渡）");
     }
 }
+
+// ============ 按键显示（检测游戏内移动）============
+float g_moveX = 0.0f, g_moveY = 0.0f;
+bool g_sneaking = false, g_jumping = false;
+float g_lmbFlash = 0.0f, g_rmbFlash = 0.0f;
+
+// 可调配置
+static float kd_size = 46.0f;    // 键大小
+static float kd_x = 0.5f;        // 屏幕位置比例 0~1
+static float kd_y = 0.74f;
+static float kd_hiR = 1.0f, kd_hiG = 0.85f, kd_hiB = 0.2f;  // 高亮色(黄)
+static float kd_loR = 0.14f, kd_loG = 0.15f, kd_loB = 0.18f; // 不高亮色(深灰)
+static float kd_alpha = 0.55f;   // 透明度
+
+static const char* kKeyCfg = "/storage/emulated/0/games/com.mojang/keydisplay_config.txt";
+static void KeyDisplayLoadConfig() {
+    FILE* f = fopen(kKeyCfg, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, "size=", 5) == 0) kd_size = (float)atof(line + 5);
+        else if (strncmp(line, "x=", 2) == 0) kd_x = (float)atof(line + 2);
+        else if (strncmp(line, "y=", 2) == 0) kd_y = (float)atof(line + 2);
+        else if (strncmp(line, "hiR=", 4) == 0) kd_hiR = (float)atof(line + 4);
+        else if (strncmp(line, "hiG=", 4) == 0) kd_hiG = (float)atof(line + 4);
+        else if (strncmp(line, "hiB=", 4) == 0) kd_hiB = (float)atof(line + 4);
+        else if (strncmp(line, "loR=", 4) == 0) kd_loR = (float)atof(line + 4);
+        else if (strncmp(line, "loG=", 4) == 0) kd_loG = (float)atof(line + 4);
+        else if (strncmp(line, "loB=", 4) == 0) kd_loB = (float)atof(line + 4);
+        else if (strncmp(line, "alpha=", 6) == 0) kd_alpha = (float)atof(line + 6);
+    }
+    fclose(f);
+}
+static void KeyDisplaySaveConfig() {
+    FILE* f = fopen(kKeyCfg, "w");
+    if (!f) return;
+    fprintf(f, "size=%f\nx=%f\ny=%f\nhiR=%f\nhiG=%f\nhiB=%f\nloR=%f\nloG=%f\nloB=%f\nalpha=%f\n",
+        kd_size, kd_x, kd_y, kd_hiR, kd_hiG, kd_hiB, kd_loR, kd_loG, kd_loB, kd_alpha);
+    fclose(f);
+}
+
+// 检测钩子：MoveInputHandler::tick 读移动向量/潜行/跳跃
+typedef void (*MoveTickFn)(void* self, void* player);
+static MoveTickFn o_moveTick = nullptr;
+static void hook_moveTick(void* self, void* player) {
+    if (o_moveTick) o_moveTick(self, player);
+    g_moveX = *(float*)((char*)self + 0x5c);
+    g_moveY = *(float*)((char*)self + 0x60);
+    g_sneaking = (*(unsigned char*)((char*)self + 0x4e) != 0);
+    g_jumping = (*(unsigned char*)((char*)self + 0x43) != 0);
+}
+typedef void (*SwingFn)(void* self);
+static SwingFn o_swing = nullptr;
+static void hook_swing(void* self) {
+    g_lmbFlash = 0.25f;
+    if (o_swing) o_swing(self);
+}
+typedef void (*UseItemFn)(void* self, void* player, void* item);
+static UseItemFn o_useItem = nullptr;
+static void hook_useItem(void* self, void* player, void* item) {
+    g_rmbFlash = 0.25f;
+    if (o_useItem) o_useItem(self, player, item);
+}
+
+void KeyDisplayHook() {
+    void* mt = Main::findSymbol("_ZN16MoveInputHandler4tickER11LocalPlayer");
+    if (mt && shadowhook_hook_func_addr(mt, (void*)hook_moveTick, (void**)&o_moveTick))
+        AddLog("[UI] 已钩挂 MoveInputHandler::tick（按键显示）");
+    void* sw = Main::findSymbol("_ZN11LocalPlayer5swingEv");
+    if (sw && shadowhook_hook_func_addr(sw, (void*)hook_swing, (void**)&o_swing))
+        AddLog("[UI] 已钩挂 LocalPlayer::swing（LMB）");
+    void* ui = Main::findSymbol("_ZN8GameMode7useItemER6PlayerR12ItemInstance");
+    if (ui && shadowhook_hook_func_addr(ui, (void*)hook_useItem, (void**)&o_useItem))
+        AddLog("[UI] 已钩挂 GameMode::useItem（RMB）");
+}
+
+// 画一个键
+static void DrawKey(ImVec2 c, const char* label, bool on) {
+    float s = kd_size;
+    ImVec2 pmin(c.x - s * 0.5f, c.y - s * 0.5f);
+    ImVec2 pmax(c.x + s * 0.5f, c.y + s * 0.5f);
+    ImU32 col = on ? ImGui::GetColorU32(ImVec4(kd_hiR, kd_hiG, kd_hiB, kd_alpha))
+                   : ImGui::GetColorU32(ImVec4(kd_loR, kd_loG, kd_loB, kd_alpha));
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(pmin, pmax, col, 8.0f);
+    dl->AddRect(pmin, pmax, ImGui::GetColorU32(ImVec4(1, 1, 1, kd_alpha * 0.5f)), 8.0f, 0, 1.5f);
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f),
+        ImGui::GetColorU32(ImVec4(1, 1, 1, (kd_alpha < 0.5f ? 0.9f : kd_alpha))), label);
+}
+
+// 画整块按键显示
+static void DrawKeyDisplay() {
+    if (kd_size < 10.0f) return;
+    float s = kd_size;
+    float cx = (float)imgui_Width * kd_x;
+    float cy = (float)imgui_Height * kd_y;
+    bool W = g_moveY > 0.1f, S = g_moveY < -0.1f, A = g_moveX < -0.1f, D = g_moveX > 0.1f;
+    bool LMB = g_lmbFlash > 0.0f, RMB = g_rmbFlash > 0.0f;
+    DrawKey(ImVec2(cx, cy - s * 0.6f), "W", W);
+    DrawKey(ImVec2(cx - s, cy + s * 0.4f), "A", A);
+    DrawKey(ImVec2(cx, cy + s * 0.4f), "S", S);
+    DrawKey(ImVec2(cx + s, cy + s * 0.4f), "D", D);
+    float by = cy + s * 1.7f;
+    DrawKey(ImVec2(cx - s * 1.5f, by), "LMB", LMB);
+    DrawKey(ImVec2(cx - s * 0.5f, by), "RMB", RMB);
+    DrawKey(ImVec2(cx + s * 0.5f, by), "Shift", g_sneaking);
+    DrawKey(ImVec2(cx + s * 1.5f, by), "Jump", g_jumping);
+}
 // ==========================================
 
 
@@ -245,6 +355,21 @@ static void DrawOtherPanel() {
     gfxChanged |= ImGui::Checkbox("Vsync", &g_vsync);
     gfxChanged |= ImGui::SliderFloat("渲染缩放", &g_renderScale, 0.25f, 1.0f, "%.2f");
     if (gfxChanged) graphicsSaveConfig();
+    ImGui::Separator();
+
+    ImGui::TextColored(ImVec4(0.6f, 0.9f, 1.0f, 1.0f), "按键显示");
+    bool kdChanged = false;
+    kdChanged |= ImGui::SliderFloat("大小", &kd_size, 20.0f, 90.0f, "%.0f");
+    kdChanged |= ImGui::SliderFloat("X位置", &kd_x, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("Y位置", &kd_y, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("高亮R", &kd_hiR, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("高亮G", &kd_hiG, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("高亮B", &kd_hiB, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("不高亮R", &kd_loR, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("不高亮G", &kd_loG, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("不高亮B", &kd_loB, 0.0f, 1.0f, "%.2f");
+    kdChanged |= ImGui::SliderFloat("透明度", &kd_alpha, 0.05f, 1.0f, "%.2f");
+    if (kdChanged) KeyDisplaySaveConfig();
     ImGui::Separator();
 
     static char text[32] = "Text";
@@ -557,6 +682,11 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             g_transitionStart = ImGui::GetTime();
         }
 
+        // 按键闪光计时递减
+        float dt = ImGui::GetIO().DeltaTime;
+        g_lmbFlash -= dt; if (g_lmbFlash < 0.0f) g_lmbFlash = 0.0f;
+        g_rmbFlash -= dt; if (g_rmbFlash < 0.0f) g_rmbFlash = 0.0f;
+
         // ---- 动画 ----
         iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
         iam_ease_desc ezBack; ezBack.type = iam_ease_out_back; ezBack.p0 = 1.7f; ezBack.p1 = ezBack.p2 = ezBack.p3 = 0.0f;
@@ -720,6 +850,8 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
                 ImGui::PopStyleVar(2);
             }
         }
+
+        DrawKeyDisplay();  // 按键显示（WASD/LMB/RMB/Shift/Jump）
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
 

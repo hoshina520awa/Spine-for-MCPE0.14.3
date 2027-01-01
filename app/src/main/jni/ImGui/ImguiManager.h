@@ -4,4 +4,6 @@
 
 void GL_Hook_Init();
 void ScreenHook();
+void KeyDisplayHook();
+void KeyDisplayLoadConfig();
 bool ImGui_HandleInput(AInputEvent *event);
