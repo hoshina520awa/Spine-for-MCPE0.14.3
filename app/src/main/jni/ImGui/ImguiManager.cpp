@@ -47,9 +47,7 @@ static void* g_optionsVtable = nullptr;
 typedef void (*ScreenTickFn)(void* self, int a, int b);
 static ScreenTickFn o_screenTick = nullptr;
 
-static int g_tickCalls = 0;
 static void hook_screenTick(void* self, int a, int b) {
-    if (g_tickCalls < 5) { AddLog("[UI] tick被调用 self=%p", self); g_tickCalls++; }
     if (g_optionsVtable && *(void**)self == g_optionsVtable) {
         g_isSettingsScreen = true;
     }
@@ -72,33 +70,6 @@ static void hook_genOpt(void* self) {
     }
 }
 
-typedef void (*RenderFn)(void* self, void* ctx);
-static RenderFn o_render = nullptr;
-static RenderFn o_setupRender = nullptr;
-static void* g_currentScreen = nullptr;
-static void* g_prevScreen = nullptr;
-double g_transitionStart = -1.0;
-
-static int g_renderCalls = 0;
-static int g_setupCalls = 0;
-static void hook_render(void* self, void* ctx) {
-    if (g_renderCalls < 5) { AddLog("[UI] render被调用 self=%p", self); g_renderCalls++; }
-    g_currentScreen = self;
-    if (o_render) o_render(self, ctx);
-}
-typedef void (*PopScreenFn)(void* self, void* screen, int flag);
-static PopScreenFn o_popScreen = nullptr;
-bool g_screenChanged = false;
-static void hook_popScreen(void* self, void* screen, int flag) {
-    g_screenChanged = true;
-    if (o_popScreen) o_popScreen(self, screen, flag);
-}
-static void hook_setupRender(void* self, void* ctx) {
-    if (g_setupCalls < 5) { AddLog("[UI] setupAndRender被调用 self=%p", self); g_setupCalls++; }
-    g_currentScreen = self;
-    if (o_setupRender) o_setupRender(self, ctx);
-}
-
 void ScreenHook() {
     g_optionsVtable = Main::findSymbol("_ZTV13OptionsScreen");
     void* sym = Main::findSymbol("_ZN10ScreenView4tickEii");
@@ -112,18 +83,6 @@ void ScreenHook() {
     if (gensym && shadowhook_hook_func_addr(gensym, (void*)hook_genOpt, (void**)&o_genOpt)) {
         AddLog("[UI] 已钩挂 generateOptionScreens（写 setting_screenlog.txt）");
     }
-    void* r = Main::findSymbol("_ZN10ScreenView6renderER13ScreenContext");
-    if (r && shadowhook_hook_func_addr(r, (void*)hook_render, (void**)&o_render)) {
-        AddLog("[UI] 已钩挂 ScreenView::render（屏幕切换过渡）");
-    }
-    void* sr = Main::findSymbol("_ZN10ScreenView14setupAndRenderER15UIScreenContext");
-    if (sr && shadowhook_hook_func_addr(sr, (void*)hook_setupRender, (void**)&o_setupRender)) {
-        AddLog("[UI] 已钩挂 ScreenView::setupAndRender（屏幕切换过渡）");
-    }
-    void* ps = Main::findSymbol("_ZN13ScreenChooser9popScreenER14AbstractScreeni");
-    if (ps && shadowhook_hook_func_addr(ps, (void*)hook_popScreen, (void**)&o_popScreen)) {
-        AddLog("[UI] 已钩挂 ScreenChooser::popScreen（屏幕切换过渡）");
-    }
 }
 
 // ============ 按键显示（检测游戏内移动）============
@@ -132,6 +91,9 @@ extern int imgui_Height;
 float g_moveX = 0.0f, g_moveY = 0.0f;
 bool g_sneaking = false, g_jumping = false;
 float g_lmbFlash = 0.0f, g_rmbFlash = 0.0f;
+static double g_lmbTimes[16], g_rmbTimes[16];
+static int g_lmbIdx = 0, g_rmbIdx = 0;
+static int g_lmbCps = 0, g_rmbCps = 0;
 
 // 可调配置
 static float kd_size = 46.0f;    // 键大小
@@ -173,22 +135,24 @@ static void KeyDisplaySaveConfig() {
 typedef void (*MoveTickFn)(void* self, void* player);
 static MoveTickFn o_moveTick = nullptr;
 static void hook_moveTick(void* self, void* player) {
-    if (o_moveTick) o_moveTick(self, player);
     g_moveX = *(float*)((char*)self + 0x5c);
     g_moveY = *(float*)((char*)self + 0x60);
     g_sneaking = (*(unsigned char*)((char*)self + 0x4e) != 0);
     g_jumping = (*(unsigned char*)((char*)self + 0x43) != 0);
+    if (o_moveTick) o_moveTick(self, player);
 }
 typedef void (*SwingFn)(void* self);
 static SwingFn o_swing = nullptr;
 static void hook_swing(void* self) {
     g_lmbFlash = 0.25f;
+    g_lmbTimes[g_lmbIdx++ % 16] = ImGui::GetTime();
     if (o_swing) o_swing(self);
 }
 typedef void (*UseItemFn)(void* self, void* player, void* item);
 static UseItemFn o_useItem = nullptr;
 static void hook_useItem(void* self, void* player, void* item) {
     g_rmbFlash = 0.25f;
+    g_rmbTimes[g_rmbIdx++ % 16] = ImGui::GetTime();
     if (o_useItem) o_useItem(self, player, item);
 }
 
@@ -204,11 +168,11 @@ void KeyDisplayHook() {
         AddLog("[UI] 已钩挂 GameMode::useItem（RMB）");
 }
 
-// 画一个键
-static void DrawKey(ImVec2 c, const char* label, bool on) {
+// 画一个键（可调宽度）
+static void DrawKey(ImVec2 c, float w, const char* label, bool on) {
     float s = kd_size;
-    ImVec2 pmin(c.x - s * 0.5f, c.y - s * 0.5f);
-    ImVec2 pmax(c.x + s * 0.5f, c.y + s * 0.5f);
+    ImVec2 pmin(c.x - w * 0.5f, c.y - s * 0.5f);
+    ImVec2 pmax(c.x + w * 0.5f, c.y + s * 0.5f);
     ImU32 col = on ? ImGui::GetColorU32(ImVec4(kd_hiR, kd_hiG, kd_hiB, kd_alpha))
                    : ImGui::GetColorU32(ImVec4(kd_loR, kd_loG, kd_loB, kd_alpha));
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -227,15 +191,19 @@ static void DrawKeyDisplay() {
     float cy = (float)imgui_Height * kd_y;
     bool W = g_moveY > 0.1f, S = g_moveY < -0.1f, A = g_moveX < -0.1f, D = g_moveX > 0.1f;
     bool LMB = g_lmbFlash > 0.0f, RMB = g_rmbFlash > 0.0f;
-    DrawKey(ImVec2(cx, cy - s * 0.6f), "W", W);
-    DrawKey(ImVec2(cx - s, cy + s * 0.4f), "A", A);
-    DrawKey(ImVec2(cx, cy + s * 0.4f), "S", S);
-    DrawKey(ImVec2(cx + s, cy + s * 0.4f), "D", D);
-    float by = cy + s * 1.7f;
-    DrawKey(ImVec2(cx - s * 1.5f, by), "LMB", LMB);
-    DrawKey(ImVec2(cx - s * 0.5f, by), "RMB", RMB);
-    DrawKey(ImVec2(cx + s * 0.5f, by), "Shift", g_sneaking);
-    DrawKey(ImVec2(cx + s * 1.5f, by), "Jump", g_jumping);
+    DrawKey(ImVec2(cx, cy - s * 0.6f), s, "W", W);
+    DrawKey(ImVec2(cx - s, cy + s * 0.4f), s, "A", A);
+    DrawKey(ImVec2(cx, cy + s * 0.4f), s, "S", S);
+    DrawKey(ImVec2(cx + s, cy + s * 0.4f), s, "D", D);
+    float lr = cy + s * 1.6f;
+    char lmbL[24], rmbL[24];
+    sprintf(lmbL, "LMB %d", g_lmbCps);
+    sprintf(rmbL, "RMB %d", g_rmbCps);
+    DrawKey(ImVec2(cx - s * 0.55f, lr), s * 1.1f, lmbL, LMB);
+    DrawKey(ImVec2(cx + s * 0.55f, lr), s * 1.1f, rmbL, RMB);
+    float ww = s * 2.6f;
+    DrawKey(ImVec2(cx, lr + s * 1.3f), ww, "————", g_sneaking);
+    DrawKey(ImVec2(cx, lr + s * 2.5f), ww, "JUMP", g_jumping);
 }
 // ==========================================
 
@@ -676,18 +644,16 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         g_isSettingsScreen = false;
         if (onSettingsScreen) s_showMenu = true;  // 设置界面时自动打开面板
 
-        // 屏幕切换：检测顶层屏幕变化，触发淡入过渡（全局）
-        if (g_screenChanged || (g_currentScreen && g_currentScreen != g_prevScreen)) {
-            AddLog("[UI] 屏幕切换: %p -> %p（触发过渡）", g_prevScreen, g_currentScreen);
-            g_prevScreen = g_currentScreen;
-            g_screenChanged = false;
-            g_transitionStart = ImGui::GetTime();
-        }
-
-        // 按键闪光计时递减
+        // 按键闪光计时递减 + CPS 计算
         float dt = ImGui::GetIO().DeltaTime;
         g_lmbFlash -= dt; if (g_lmbFlash < 0.0f) g_lmbFlash = 0.0f;
         g_rmbFlash -= dt; if (g_rmbFlash < 0.0f) g_rmbFlash = 0.0f;
+        double now = ImGui::GetTime();
+        g_lmbCps = 0; g_rmbCps = 0;
+        for (int i = 0; i < 16; i++) {
+            if (g_lmbTimes[i] > 0.0 && now - g_lmbTimes[i] < 1.0) g_lmbCps++;
+            if (g_rmbTimes[i] > 0.0 && now - g_rmbTimes[i] < 1.0) g_rmbCps++;
+        }
 
         // ---- 动画 ----
         iam_ease_desc ezCubic; ezCubic.type = iam_ease_out_cubic; ezCubic.p0 = ezCubic.p1 = ezCubic.p2 = ezCubic.p3 = 0.0f;
@@ -829,31 +795,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::PopStyleVar(2);
         }
 
-        // 屏幕切换过渡动画：全屏黑幕渐隐（smoothstep）
-        if (g_transitionStart >= 0.0) {
-            float t = (float)(ImGui::GetTime() - g_transitionStart);
-            float dur = 0.45f;
-            if (t >= dur) {
-                g_transitionStart = -1.0;
-            } else {
-                float k = t / dur;
-                float alpha = 1.0f - k * k * (3.0f - 2.0f * k);
-                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-                ImGui::SetNextWindowSize(ImVec2((float)imgui_Width, (float)imgui_Height), ImGuiCond_Always);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, alpha));
-                ImGui::Begin("##fade", nullptr,
-                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
-                    ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing);
-                ImGui::End();
-                ImGui::PopStyleColor();
-                ImGui::PopStyleVar(2);
-            }
-        }
-
-        DrawKeyDisplay();  // 按键显示（WASD/LMB/RMB/Shift/Jump）
+        DrawKeyDisplay();  // 按键显示
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
 
