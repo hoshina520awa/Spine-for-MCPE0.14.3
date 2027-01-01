@@ -127,6 +127,8 @@ void ScreenHook() {
 }
 
 // ============ 按键显示（检测游戏内移动）============
+extern int imgui_Width;
+extern int imgui_Height;
 float g_moveX = 0.0f, g_moveY = 0.0f;
 bool g_sneaking = false, g_jumping = false;
 float g_lmbFlash = 0.0f, g_rmbFlash = 0.0f;
@@ -140,7 +142,7 @@ static float kd_loR = 0.14f, kd_loG = 0.15f, kd_loB = 0.18f; // 不高亮色(深
 static float kd_alpha = 0.55f;   // 透明度
 
 static const char* kKeyCfg = "/storage/emulated/0/games/com.mojang/keydisplay_config.txt";
-static void KeyDisplayLoadConfig() {
+void KeyDisplayLoadConfig() {
     FILE* f = fopen(kKeyCfg, "r");
     if (!f) return;
     char line[128];
