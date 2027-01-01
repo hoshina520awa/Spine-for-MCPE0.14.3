@@ -15,6 +15,7 @@
 #include "ImguiInput.h"
 #include "ImguiManager.h"
 #include "ModMenu.h"
+#include "MusicPlayer.h"
 #include <string>
 #include <sstream>
 #include <Includes/obfuscate.h>
@@ -246,6 +247,7 @@ jint JNI_OnLoad(JavaVM *vm, void *unused) {
     ScreenHook();
     KeyDisplayLoadConfig();
     KeyDisplayHook();
+    MusicLoadConfig();
 
     GL_Hook_Init();
     initImGuiInput();
@@ -253,6 +255,7 @@ jint JNI_OnLoad(JavaVM *vm, void *unused) {
 }
 
 void JNI_OnUnload(JavaVM *vm, void *unused) {
+    MusicRelease();
     Main::vm = nullptr;
 }
 

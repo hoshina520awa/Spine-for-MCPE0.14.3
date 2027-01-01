@@ -26,6 +26,7 @@
 // ==========================================
 #include "SpineMain.h"
 #include "ModMenu.h"
+#include "MusicPlayer.h"
 #include "im_anim.h"
 #include <string>
 #include <vector>
@@ -786,6 +787,8 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             if (ImGui::Selectable("Mod", s_category == 1)) s_category = 1;
             ImGui::Separator();
             if (ImGui::Selectable("其它", s_category == 2)) s_category = 2;
+            ImGui::Separator();
+            if (ImGui::Selectable("音乐", s_category == 4)) s_category = 4;
             ImGui::EndChild();
 
             ImGui::SameLine();
@@ -796,6 +799,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, catEase);
             if (s_category == 0) DrawSpinePanel();
             else if (s_category == 1) ModDrawUI();
+            else if (s_category == 4) MusicDrawPanel();
             else DrawOtherPanel();
             ImGui::PopStyleVar();
             ImGui::EndChild();
@@ -805,6 +809,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             ImGui::PopStyleVar(2);
         }
 
+        MusicDrawPlayer(ImGui::GetIO().DeltaTime);  // 音乐小窗
         DrawKeyDisplay();  // 按键显示
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
