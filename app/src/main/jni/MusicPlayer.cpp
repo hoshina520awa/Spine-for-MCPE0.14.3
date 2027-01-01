@@ -305,13 +305,14 @@ void MusicDrawPlayer(float dt) {
 
     // ===== 最小化（吸附条）=====
     if (g_minimized) {
-        float barW = 170.0f, barH = 28.0f;
+        float barW = 210.0f, barH = 30.0f;
         float bx = 0.0f;              // 贴左边缘
         float by = g_dockY * sy;
         if (by < 0.0f) by = 0.0f;
         if (by + barH > sy) by = sy - barH;
-        // 拖动吸附条
+        // 拖动吸附条（只标题区，不抢按钮）
         static bool s_dragMin = false;
+        float dragW = barW - 44.0f;
         ImVec2 mp = ImGui::GetMousePos();
         if (s_dragMin) {
             ImVec2 d = ImGui::GetIO().MouseDelta;
@@ -320,7 +321,7 @@ void MusicDrawPlayer(float dt) {
             if (by + barH > sy) by = sy - barH;
             g_dockY = by / sy;
             if (!ImGui::IsMouseDown(0)) { s_dragMin = false; musicSaveCfg(); }
-        } else if (ImGui::IsMouseHoveringRect(ImVec2(bx, by), ImVec2(bx + barW, by + barH)) && ImGui::IsMouseDown(0)) {
+        } else if (ImGui::IsMouseHoveringRect(ImVec2(bx, by), ImVec2(bx + dragW, by + barH)) && ImGui::IsMouseDown(0)) {
             s_dragMin = true;
         }
         ImGui::SetNextWindowPos(ImVec2(bx, by), ImGuiCond_Always);
@@ -328,18 +329,15 @@ void MusicDrawPlayer(float dt) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
         ImGui::Begin("##musicmin", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
-        ImGui::TextColored(ImVec4(0.5f, 0.9f, 1.0f, 1.0f), "Music");
+        // 截断标题（不滚动，避免按钮被挤出窗口）
+        char shortTitle[48];
+        strncpy(shortTitle, title.c_str(), 26);
+        shortTitle[26] = 0;
+        if (title.size() > 26) strcat(shortTitle, "...");
+        ImGui::TextColored(ImVec4(0.5f, 0.9f, 1.0f, 1.0f), "%s", shortTitle);
         ImGui::SameLine();
-        // 滚动标题
-        float avail = barW - 70.0f;
-        ImVec2 ts = ImGui::CalcTextSize(title.c_str());
-        ImGui::PushClipRect(ImVec2(bx + 22, by), ImVec2(bx + 22 + avail, by + barH), true);
-        float off = 22.0f - fmodf(g_titleScroll, ts.x + 40.0f);
-        ImGui::SetCursorPosX(off);
-        ImGui::TextUnformatted(title.c_str());
-        ImGui::PopClipRect();
-        ImGui::SameLine();
-        if (ImGui::SmallButton("[]")) { g_minimized = false; musicSaveCfg(); }
+        ImGui::SetCursorPosX(barW - 36.0f);
+        if (ImGui::SmallButton(">")) { g_minimized = false; musicSaveCfg(); }
         ImGui::End();
         ImGui::PopStyleVar();
         return;
