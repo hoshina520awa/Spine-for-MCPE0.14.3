@@ -299,88 +299,60 @@ void MusicDrawPlayer(float dt) {
     if (sx <= 0 || sy <= 0) return;
     float px = g_winX * sx, py = g_winY * sy, pw = g_winW * sx, ph = g_winH * sy;
     clampWin(px, py, pw, ph, sx, sy);
-    g_winX = px / sx; g_winY = py / sy; g_winW = pw / sx; g_winH = ph / sy;
 
     const std::string& title = g_files[g_curIndex];
 
-    // ===== 最小化（吸附条）=====
+    // ===== 最小化（吸附条，原生标题栏拖动）=====
     if (g_minimized) {
-        float barW = 210.0f, barH = 30.0f;
-        float bx = 0.0f;              // 贴左边缘
+        float barW = 210.0f, barH = 42.0f;
         float by = g_dockY * sy;
         if (by < 0.0f) by = 0.0f;
         if (by + barH > sy) by = sy - barH;
-        // 拖动吸附条（只标题区，不抢按钮）
-        static bool s_dragMin = false;
-        float dragW = barW - 44.0f;
-        ImVec2 mp = ImGui::GetMousePos();
-        if (s_dragMin) {
-            ImVec2 d = ImGui::GetIO().MouseDelta;
-            by += d.y;
-            if (by < 0.0f) by = 0.0f;
-            if (by + barH > sy) by = sy - barH;
-            g_dockY = by / sy;
-            if (!ImGui::IsMouseDown(0)) { s_dragMin = false; musicSaveCfg(); }
-        } else if (ImGui::IsMouseHoveringRect(ImVec2(bx, by), ImVec2(bx + dragW, by + barH)) && ImGui::IsMouseDown(0)) {
-            s_dragMin = true;
-        }
-        ImGui::SetNextWindowPos(ImVec2(bx, by), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(barW, barH), ImGuiCond_Always);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-        ImGui::Begin("##musicmin", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
-            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
-        // 截断标题（不滚动，避免按钮被挤出窗口）
         char shortTitle[48];
         strncpy(shortTitle, title.c_str(), 26);
         shortTitle[26] = 0;
         if (title.size() > 26) strcat(shortTitle, "...");
-        ImGui::TextColored(ImVec4(0.5f, 0.9f, 1.0f, 1.0f), "%s", shortTitle);
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(barW - 36.0f);
-        if (ImGui::SmallButton(">")) { g_minimized = false; musicSaveCfg(); }
+        std::string wt = std::string(shortTitle) + "###musicmin";
+        ImGui::SetNextWindowPos(ImVec2(0.0f, by), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(ImVec2(barW, barH), ImGuiCond_Always);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+        ImGui::Begin(wt.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
+        // 夹紧：贴左边缘 + 垂直范围内
+        ImVec2 wp = ImGui::GetWindowPos();
+        if (wp.x != 0.0f) wp.x = 0.0f;
+        if (wp.y < 0.0f) wp.y = 0.0f;
+        if (wp.y + barH > sy) wp.y = sy - barH;
+        ImGui::SetWindowPos(wp, ImGuiCond_Always);
+        g_dockY = wp.y / sy;
+        if (ImGui::Button(">")) { g_minimized = false; musicSaveCfg(); }
         ImGui::End();
         ImGui::PopStyleVar();
         return;
     }
 
-    // ===== 拖动（标题栏）=====
-    static bool s_drag = false;
-    {
-        ImVec2 mp = ImGui::GetMousePos();
-        ImVec2 tpmin(px, py), tpmax(px + pw, py + 26.0f);
-        if (s_drag) {
-            ImVec2 d = ImGui::GetIO().MouseDelta;
-            px += d.x; py += d.y;
-            clampWin(px, py, pw, ph, sx, sy);
-            g_winX = px / sx; g_winY = py / sy;
-            if (!ImGui::IsMouseDown(0)) { s_drag = false; musicSaveCfg(); }
-        } else if (ImGui::IsMouseHoveringRect(tpmin, tpmax) && ImGui::IsMouseDown(0)) {
-            s_drag = true;
-        }
-    }
-    // ===== 缩放（右下角）=====
-    static bool s_resize = false;
-    {
-        ImVec2 mp = ImGui::GetMousePos();
-        ImVec2 cmin(px + pw - 16.0f, py + ph - 16.0f), cmax(px + pw, py + ph);
-        if (s_resize) {
-            ImVec2 d = ImGui::GetIO().MouseDelta;
-            pw += d.x; ph += d.y;
-            clampWin(px, py, pw, ph, sx, sy);
-            g_winW = pw / sx; g_winH = ph / sy;
-            if (!ImGui::IsMouseDown(0)) { s_resize = false; musicSaveCfg(); }
-        } else if (ImGui::IsMouseHoveringRect(cmin, cmax) && ImGui::IsMouseDown(0)) {
-            s_resize = true;
-        }
-    }
-
-    ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(pw, ph), ImGuiCond_Always);
+    // ===== 完整小窗（原生标题栏拖动 + 原生缩放 + 夹紧）=====
+    std::string wt = title + "###musicwin";
+    ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(pw, ph), ImGuiCond_Appearing);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
-    ImGui::Begin("##musicwin", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
+    ImGui::Begin(wt.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
 
-    // 标题栏
+    // 夹紧（位置/大小不出屏幕）
+    ImVec2 wp = ImGui::GetWindowPos();
+    ImVec2 ws = ImGui::GetWindowSize();
+    if (ws.x < 180.0f) ws.x = 180.0f;
+    if (ws.y < 100.0f) ws.y = 100.0f;
+    if (ws.x > sx) ws.x = sx;
+    if (ws.y > sy) ws.y = sy;
+    if (wp.x < 0.0f) wp.x = 0.0f;
+    if (wp.x + ws.x > sx) wp.x = sx - ws.x;
+    if (wp.y < 0.0f) wp.y = 0.0f;
+    if (wp.y + ws.y > sy) wp.y = sy - ws.y;
+    ImGui::SetWindowPos(wp, ImGuiCond_Always);
+    ImGui::SetWindowSize(ws, ImGuiCond_Always);
+    g_winX = wp.x / sx; g_winY = wp.y / sy; g_winW = ws.x / sx; g_winH = ws.y / sy;
+
+    // 最小化按钮 + 标题
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.2f, 0.25f, 0.6f));
     if (ImGui::Button("_")) { g_minimized = true; musicSaveCfg(); }
     ImGui::PopStyleColor();
@@ -415,6 +387,5 @@ void MusicDrawPlayer(float dt) {
     ImGui::End();
     ImGui::PopStyleVar();
 
-    // 标题滚动速度
     g_titleScroll += dt * 26.0f;
 }
