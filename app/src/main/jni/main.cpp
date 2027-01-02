@@ -250,6 +250,8 @@ jint JNI_OnLoad(JavaVM *vm, void *unused) {
     KeyDisplayHook();
     MusicLoadConfig();
     EspLoadConfig();
+    ShaderLoadConfig();
+    ShaderHook();
 
     GL_Hook_Init();
     initImGuiInput();

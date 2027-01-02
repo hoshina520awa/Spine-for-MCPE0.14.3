@@ -109,8 +109,8 @@ void PotionHudDraw() {
     if (n <= 0) return;
 
     // 原版 HUD: 左边缘中央, 25x25 图标方块, 向下堆叠
-    float iconSize = 25.0f;
-    float gap = 2.0f;
+    float iconSize = 28.0f;
+    float gap = 8.0f;  // 间隔大一点
     float totalH = (float)n * (iconSize + gap) - gap;
     float y0 = (sy - totalH) * 0.5f;
     float x = 3.0f;
@@ -144,5 +144,11 @@ void PotionHudDraw() {
             ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)), nameBuf);
         dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 14.0f),
             ImGui::GetColorU32(ImVec4(0.7f, 0.7f, 0.7f, 1.0f)), timeBuf);
+        // 效果之间加横线（最后一个不加）
+        if (i < n - 1) {
+            float ly = ty + iconSize + gap * 0.5f;
+            dl->AddLine(ImVec2(x, ly), ImVec2(x + iconSize + 80.0f, ly),
+                ImGui::GetColorU32(ImVec4(0.5f, 0.5f, 0.5f, 0.4f)), 1.0f);
+        }
     }
 }

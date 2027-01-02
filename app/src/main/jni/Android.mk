@@ -45,6 +45,7 @@ LOCAL_SRC_FILES := main.cpp \
     Esp.cpp \
     F3.cpp \
     PotionHud.cpp \
+    ShaderHook.cpp \
     stb_impl.cpp \
     Hook/VtableHook.cpp \
     Substrate/hde64.c \

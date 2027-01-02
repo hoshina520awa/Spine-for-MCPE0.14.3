@@ -30,6 +30,7 @@
 #include "Esp.h"
 #include "F3.h"
 #include "PotionHud.h"
+#include "ShaderHook.h"
 #include "im_anim.h"
 #include <string>
 #include <vector>
@@ -358,6 +359,12 @@ static void DrawOtherPanel() {
 
     ImGui::Checkbox("F3 调试面板", &F3GetVisible());
     ImGui::Checkbox("药水效果 HUD", &PotionHudGetVisible());
+    {
+        bool& se = ShaderGetEnabled();
+        if (ImGui::Checkbox("光影 (MCPESHADER)", &se)) {
+            ShaderSaveConfig();
+        }
+    }
     ImGui::Separator();
 
     static char text[32] = "Text";
