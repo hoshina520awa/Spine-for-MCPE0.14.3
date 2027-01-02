@@ -147,7 +147,7 @@ static void aimAssist() {
         float dist = dir.length();
         if (dist > g_aimRange) continue;
         float tyaw = atan2f(-dir.x, dir.z) * 180.0f / 3.14159265f;
-        float tpitch = -atan2f(dir.y, sqrtf(dir.x * dir.x + dir.z * dir.z)) * 180.0f / 3.14159265f;
+        float tpitch = atan2f(dir.y, sqrtf(dir.x * dir.x + dir.z * dir.z)) * 180.0f / 3.14159265f;
         float dyaw = wrapDeg(tyaw - pyaw);
         float dpitch = tpitch - ppitch;
         float ang = sqrtf(dyaw * dyaw + dpitch * dpitch);
