@@ -17,6 +17,7 @@
 #include "ModMenu.h"
 #include "MusicPlayer.h"
 #include "Esp.h"
+#include "ShaderHook.h"
 #include <string>
 #include <sstream>
 #include <Includes/obfuscate.h>
