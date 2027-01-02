@@ -709,7 +709,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             const char* bt = "By Bochs";
             int n = (int)strlen(bt);
             float bw = n * 11.0f;
-            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width - bw - 14.0f, (float)imgui_Height - 70.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width - bw - 14.0f, (float)imgui_Height - 45.0f), ImGuiCond_Always);
             ImGui::Begin("##bochs", nullptr,
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
@@ -717,7 +717,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             float baseHue = fmodf((float)ImGui::GetTime() * 0.12f, 1.0f);
             for (int i = 0; i < n; i++) {
                 float t = fmodf(baseHue + (float)i / (float)n, 1.0f);
-                ImVec4 c = ImColor::HSV(t, 0.85f, 1.0f).Value;
+                ImVec4 c = ImColor::HSV(t, 1.0f, 1.0f).Value;
                 char ch[2] = { bt[i], 0 };
                 ImGui::TextColored(c, "%s", ch);
                 if (i < n - 1) ImGui::SameLine(0.0f, 0.0f);

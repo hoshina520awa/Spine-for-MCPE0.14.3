@@ -33,10 +33,9 @@ static float g_attackRange = 4.5f;  // 攻击距离
 static float g_nearRange = 6.0f;    // 靠近显示面板的距离
 static float g_espFov = 60.0f;      // 视野角（可调）
 static float g_eyeHeight = 1.62f;   // 眼睛高度（可调）
-static bool g_aimAssist = true;
-static float g_aimStrength = 0.12f;   // 辅瞄幅度（小）
-static float g_aimAngle = 14.0f;      // 辅瞄触发角度（度）
-static float g_aimRange = 20.0f;      // 辅瞄触发距离
+static bool g_tracer = true;                          // 连线到脚下
+static float g_tracerR = 0.3f, g_tracerG = 1.0f, g_tracerB = 0.3f;
+static bool g_tracerRainbow = false;                    // 炫彩
 
 static const char* kEspCfg = "/storage/emulated/0/games/com.mojang/esp_config.txt";
 static void espLoadCfg() {
@@ -53,10 +52,11 @@ static void espLoadCfg() {
         else if (strncmp(line, "arange=", 7) == 0) g_attackRange = (float)atof(line + 7);
         else if (strncmp(line, "fov=", 4) == 0) g_espFov = (float)atof(line + 4);
         else if (strncmp(line, "eye=", 4) == 0) g_eyeHeight = (float)atof(line + 4);
-        else if (strncmp(line, "aim=", 4) == 0) g_aimAssist = (atoi(line + 4) != 0);
-        else if (strncmp(line, "aimstr=", 7) == 0) g_aimStrength = (float)atof(line + 7);
-        else if (strncmp(line, "aimang=", 7) == 0) g_aimAngle = (float)atof(line + 7);
-        else if (strncmp(line, "aimrange=", 9) == 0) g_aimRange = (float)atof(line + 9);
+        else if (strncmp(line, "tracer=", 7) == 0) g_tracer = (atoi(line + 7) != 0);
+        else if (strncmp(line, "trR=", 4) == 0) g_tracerR = (float)atof(line + 4);
+        else if (strncmp(line, "trG=", 4) == 0) g_tracerG = (float)atof(line + 4);
+        else if (strncmp(line, "trB=", 4) == 0) g_tracerB = (float)atof(line + 4);
+        else if (strncmp(line, "trRainbow=", 10) == 0) g_tracerRainbow = (atoi(line + 10) != 0);
     }
     fclose(f);
 }
@@ -66,8 +66,8 @@ static void espSaveCfg() {
     fprintf(f, "esp=%d\ncross=%d\nrange=%f\nbox=%d\nname=%d\narange=%f\nfov=%f\neye=%f\n",
         g_espOn ? 1 : 0, g_crosshairOn ? 1 : 0, g_espRange, g_espBox ? 1 : 0, g_espName ? 1 : 0,
         g_attackRange, g_espFov, g_eyeHeight);
-    fprintf(f, "aim=%d\naimstr=%f\naimang=%f\naimrange=%f\n",
-        g_aimAssist ? 1 : 0, g_aimStrength, g_aimAngle, g_aimRange);
+    fprintf(f, "tracer=%d\ntrR=%f\ntrG=%f\ntrB=%f\ntrRainbow=%d\n",
+        g_tracer ? 1 : 0, g_tracerR, g_tracerG, g_tracerB, g_tracerRainbow ? 1 : 0);
     fclose(f);
 }
 
@@ -116,54 +116,6 @@ static void collectPlayers(std::vector<Entity*>& out, Entity* local) {
     }
 }
 
-// ============ 辅瞄（幅度小，世界坐标计算，不依赖屏幕投影）============
-static float wrapDeg(float a) {
-    a = fmodf(a, 360.0f);
-    if (a > 180.0f) a -= 360.0f;
-    if (a < -180.0f) a += 360.0f;
-    return a;
-}
-
-static void aimAssist() {
-    if (!g_aimAssist) return;
-    MinecraftClient* mc = MinecraftClient::getInstance();
-    if (!mc) return;
-    LocalPlayer* local = mc->getLocalPlayer();
-    if (!local) return;
-    Vec3 ppos = local->getPos();
-    ppos.y += 1.62f;
-    float pyaw = local->yaw, ppitch = local->pitch;  // 度
-
-    std::vector<Entity*> players;
-    collectPlayers(players, (Entity*)local);
-    float bestAng = g_aimAngle;
-    float bestDyaw = 0.0f, bestDpitch = 0.0f;
-    bool found = false;
-    for (size_t i = 0; i < players.size(); i++) {
-        Entity* e = players[i];
-        Vec3 ep = e->getPos();
-        ep.y += 1.0f;
-        Vec3 dir = ep - ppos;
-        float dist = dir.length();
-        if (dist > g_aimRange) continue;
-        float tyaw = atan2f(-dir.x, dir.z) * 180.0f / 3.14159265f;
-        float tpitch = atan2f(dir.y, sqrtf(dir.x * dir.x + dir.z * dir.z)) * 180.0f / 3.14159265f;
-        float dyaw = wrapDeg(tyaw - pyaw);
-        float dpitch = tpitch - ppitch;
-        float ang = sqrtf(dyaw * dyaw + dpitch * dpitch);
-        if (ang < bestAng) {
-            bestAng = ang;
-            bestDyaw = dyaw;
-            bestDpitch = dpitch;
-            found = true;
-        }
-    }
-    if (found) {
-        local->yaw += bestDyaw * g_aimStrength;
-        local->pitch += bestDpitch * g_aimStrength;
-    }
-}
-
 // ============ 每帧绘制 ============
 void EspDraw(float dt) {
     (void)dt;
@@ -175,8 +127,6 @@ void EspDraw(float dt) {
     if (!level) return;
     LocalPlayer* local = mc->getLocalPlayer();
     if (!local) return;
-
-    aimAssist();  // 辅瞄
 
     float sx = (float)imgui_Width, sy = (float)imgui_Height;
     if (sx <= 0 || sy <= 0) return;
@@ -221,6 +171,11 @@ void EspDraw(float dt) {
     }
     float fovY = g_espFov * 3.14159265f / 180.0f;
 
+    // 自己脚下的屏幕坐标（连线终点）
+    Vec3 pfeet = camPos; pfeet.y -= g_eyeHeight;
+    float pfx = -1.0f, pfy = -1.0f;
+    bool pfootOk = worldToScreen(camPos, view, fovY, sx, sy, pfeet, pfx, pfy);
+
     std::vector<Entity*> players;
     collectPlayers(players, (Entity*)local);
     for (size_t i = 0; i < players.size(); i++) {
@@ -233,6 +188,20 @@ void EspDraw(float dt) {
         float fx, fy, hx, hy;
         if (!worldToScreen(camPos, view, fovY, sx, sy, feet, fx, fy)) continue;
         if (!worldToScreen(camPos, view, fovY, sx, sy, head, hx, hy)) continue;
+
+        // 连线到脚下
+        if (g_tracer && pfootOk) {
+            ImU32 tc;
+            if (g_tracerRainbow) {
+                float th = fmodf((float)ImGui::GetTime() * 0.4f + (float)i * 0.1f, 1.0f);
+                float tr, tg, tb;
+                ImGui::ColorConvertHSVtoRGB(th, 1.0f, 1.0f, tr, tg, tb);
+                tc = ImGui::ColorConvertFloat4ToU32(ImVec4(tr, tg, tb, 0.85f));
+            } else {
+                tc = ImGui::ColorConvertFloat4ToU32(ImVec4(g_tracerR, g_tracerG, g_tracerB, 0.85f));
+            }
+            dl->AddLine(ImVec2(fx, fy), ImVec2(pfx, pfy), tc, 1.5f);
+        }
 
         float boxH = fy - hy;           // 高度（屏幕像素）
         float boxW = boxH * 0.5f;       // 宽度约为高度一半
@@ -296,9 +265,12 @@ void EspDrawPanel() {
     changed |= ImGui::SliderFloat("ESP视野角", &g_espFov, 30.0f, 110.0f, "%.0f");
     changed |= ImGui::SliderFloat("眼睛高度", &g_eyeHeight, 1.0f, 2.2f, "%.2f");
     ImGui::Separator();
-    changed |= ImGui::Checkbox("辅瞄", &g_aimAssist);
-    changed |= ImGui::SliderFloat("辅瞄幅度", &g_aimStrength, 0.02f, 0.4f, "%.2f");
-    changed |= ImGui::SliderFloat("辅瞄角度", &g_aimAngle, 3.0f, 30.0f, "%.0f");
-    changed |= ImGui::SliderFloat("辅瞄距离", &g_aimRange, 5.0f, 40.0f, "%.0f");
+    changed |= ImGui::Checkbox("连线到脚下", &g_tracer);
+    changed |= ImGui::Checkbox("连线炫彩", &g_tracerRainbow);
+    if (!g_tracerRainbow) {
+        changed |= ImGui::SliderFloat("线R", &g_tracerR, 0.0f, 1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("线G", &g_tracerG, 0.0f, 1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("线B", &g_tracerB, 0.0f, 1.0f, "%.2f");
+    }
     if (changed) espSaveCfg();
 }
