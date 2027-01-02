@@ -44,6 +44,7 @@ LOCAL_SRC_FILES := main.cpp \
     MusicPlayer.cpp \
     Esp.cpp \
     F3.cpp \
+    PotionHud.cpp \
     stb_impl.cpp \
     Hook/VtableHook.cpp \
     Substrate/hde64.c \

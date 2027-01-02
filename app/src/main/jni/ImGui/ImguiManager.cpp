@@ -29,6 +29,7 @@
 #include "MusicPlayer.h"
 #include "Esp.h"
 #include "F3.h"
+#include "PotionHud.h"
 #include "im_anim.h"
 #include <string>
 #include <vector>
@@ -356,6 +357,7 @@ static void DrawOtherPanel() {
     ImGui::Separator();
 
     ImGui::Checkbox("F3 调试面板", &F3GetVisible());
+    ImGui::Checkbox("药水效果 HUD", &PotionHudGetVisible());
     ImGui::Separator();
 
     static char text[32] = "Text";
@@ -820,6 +822,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         MusicDrawPlayer(ImGui::GetIO().DeltaTime);  // 音乐小窗
         EspDraw(ImGui::GetIO().DeltaTime);  // ESP + 准心
         F3Draw();  // F3 调试面板
+        PotionHudDraw();  // 药水效果 HUD
         DrawKeyDisplay();  // 按键显示
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏

@@ -4,6 +4,7 @@
 #include"Attribute.h"
 #include "ItemRenderer.h"
 #include "MobEffect.h"
+#include <vector>
 #include "JumpControl.h"
 
 class Mob: public Entity {
@@ -21,6 +22,7 @@ public:
     int getMaxHealth()const;
     void removeEffect(int); // _ZN3Mob12removeEffectEi
     void addEffect(MobEffectInstance const&); // _ZN3Mob9addEffectERK17MobEffectInstance
+    std::vector<MobEffectInstance>& getAllEffects(); // _ZN3Mob13getAllEffectsEv
     AttributeInstance* getAttribute(Attribute const&);
     void jumpFromGround(); // _ZN3Mob14jumpFromGroundEv
     JumpControl* getJumpControl(); // _ZN3Mob14getJumpControlEv
