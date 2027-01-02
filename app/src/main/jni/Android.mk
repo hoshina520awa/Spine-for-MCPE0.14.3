@@ -42,6 +42,7 @@ LOCAL_SRC_FILES := main.cpp \
     SpineMain.cpp \
     ModMenu.cpp \
     MusicPlayer.cpp \
+    Esp.cpp \
     stb_impl.cpp \
     Hook/VtableHook.cpp \
     Substrate/hde64.c \
