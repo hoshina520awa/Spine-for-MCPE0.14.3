@@ -1,5 +1,6 @@
 #include "Esp.h"
 #include "main.h"
+#include "SpineMain.h"
 #include "mcpe/MinecraftGame.h"
 #include "mcpe/Level.h"
 #include "mcpe/Entity.h"
