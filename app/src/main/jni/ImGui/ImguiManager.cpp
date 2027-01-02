@@ -146,17 +146,19 @@ static void hook_moveTick(void* self, void* player) {
     g_sneaking = (*(unsigned char*)((char*)self + 0x4e) != 0);
     g_jumping = (*(unsigned char*)((char*)self + 0x43) != 0);
     if (o_moveTick) o_moveTick(self, player);
-    // Telly 搭桥：覆盖最终移动
-    if (TellyBridgeGetEnabled()) {
-        *(float*)((char*)self + 0x60) = TellyBridgeGetForward();  // moveForward
-        *(float*)((char*)self + 0x5c) = TellyBridgeGetStrafe();   // moveStrafe
-    }
+    // Telly 搭桥：转头 + 放方块 + 计算下一步移动
+    TellyBridgeOnTick((LocalPlayer*)player);
 }
 typedef void (*UpdateMoveVectorFn)(void* self, float x, float y);
 static UpdateMoveVectorFn o_updateMoveVector = nullptr;
 static void hook_updateMoveVector(void* self, float x, float y) {
     g_moveX = x;
     g_moveY = y;
+    // Telly 搭桥：覆盖移动输入（x=strafe, y=forward）
+    if (TellyBridgeGetEnabled()) {
+        x = TellyBridgeGetStrafe();
+        y = TellyBridgeGetForward();
+    }
     if (o_updateMoveVector) o_updateMoveVector(self, x, y);
 }
 typedef void (*SwingFn)(void* self);
@@ -837,7 +839,6 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         EspDraw(ImGui::GetIO().DeltaTime);  // ESP + 准心
         F3Draw();  // F3 调试面板
         PotionHudDraw();  // 药水效果 HUD
-        TellyBridgeTick();  // Telly 搭桥
         DrawKeyDisplay();  // 按键显示
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
