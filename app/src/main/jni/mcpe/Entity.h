@@ -21,8 +21,8 @@ public:
 	float motionX; //44 
 	float motionY; //48
 	float motionZ; //52
-	float pitch; //56 
-	float yaw; //60
+	float yaw; //56
+	float pitch; //60
 	float prevPitch; //64
 	float prevYaw; //68
     //char fill8[12];

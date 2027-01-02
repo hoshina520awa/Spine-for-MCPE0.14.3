@@ -7,6 +7,7 @@
 #include "mcpe/LocalPlayer.h"
 #include "mcpe/Minecraft.h"
 #include "mcpe/HitResult.h"
+#include "mcpe/Mob.h"
 #include "mcpe/Vec.h"
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,8 @@
 #include "imgui.h"
 
 extern int imgui_Width;
+extern int g_lmbCps;
+extern int g_rmbCps;
 extern int imgui_Height;
 
 // ============ 配置 ============
@@ -26,6 +29,7 @@ static float g_espRange = 200.0f;   // 最大显示距离
 static bool g_espBox = true;        // 画框
 static bool g_espName = true;       // 画名字
 static float g_attackRange = 4.5f;  // 攻击距离
+static float g_nearRange = 6.0f;    // 靠近显示面板的距离
 
 static const char* kEspCfg = "/storage/emulated/0/games/com.mojang/esp_config.txt";
 static void espLoadCfg() {
@@ -124,12 +128,13 @@ void EspDraw(float dt) {
         }
         if (targeting) {
             float cx = sx * 0.5f, cy = sy * 0.5f;
-            float gap = 5.0f, len = 8.0f;
+            float gap = 4.0f, len = 13.0f;
             ImU32 red = ImGui::GetColorU32(ImVec4(1, 0, 0, 1));
-            dl->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), red, 2.0f);
-            dl->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), red, 2.0f);
-            dl->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), red, 2.0f);
-            dl->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), red, 2.0f);
+            dl->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), red, 3.0f);
+            dl->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), red, 3.0f);
+            dl->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), red, 3.0f);
+            dl->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), red, 3.0f);
+            dl->AddCircle(ImVec2(cx, cy), 15.0f, red, 24, 2.5f);
         }
     }
 
@@ -159,11 +164,33 @@ void EspDraw(float dt) {
         float boxH = fy - hy;           // 高度（屏幕像素）
         float boxW = boxH * 0.5f;       // 宽度约为高度一半
         float halfW = boxW * 0.5f;
-        ImU32 col = ImGui::GetColorU32(ImVec4(1, 0.9f, 0.2f, 0.9f));  // 黄色
+        float hue = fmodf((float)ImGui::GetTime() * 0.35f + (float)i * 0.13f, 1.0f);
+        ImVec4 hc = ImGui::ColorConvertHSVtoRGB(hue, 0.95f, 1.0f); hc.w = 0.95f;
+        ImU32 col = ImGui::ColorConvertFloat4ToU32(hc);  // 炫彩
 
         if (g_espBox) {
             ImVec2 tl(hx - halfW, hy), br(hx + halfW, fy);
             dl->AddRect(tl, br, col, 0.0f, 0, 1.5f);
+        }
+        if (dist <= g_nearRange) {
+            Mob* m = (Mob*)e;
+            int hp = m->getHealth(), maxHp = m->getMaxHealth();
+            std::string nameStr2;
+            std::string* nt2 = e->getNameTag();
+            if (nt2 && !nt2->empty()) nameStr2 = *nt2;
+            else nameStr2 = Entity::getEntityName((EntityType)e->getTypeId());
+            char l1[64], l2[96];
+            snprintf(l1, sizeof(l1), "%s", nameStr2.c_str());
+            snprintf(l2, sizeof(l2), "HP %d/%d  LMB %d  RMB %d", hp, maxHp, g_lmbCps, g_rmbCps);
+            ImVec2 t1 = ImGui::CalcTextSize(l1);
+            ImVec2 t2 = ImGui::CalcTextSize(l2);
+            float pw2 = (t1.x > t2.x ? t1.x : t2.x) + 14.0f;
+            ImVec2 pmin(hx - pw2 * 0.5f, hy - 42.0f);
+            ImVec2 pmax(hx + pw2 * 0.5f, hy - 4.0f);
+            dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.75f)), 5.0f);
+            dl->AddRect(pmin, pmax, col, 5.0f, 0, 1.5f);
+            dl->AddText(ImVec2(pmin.x + 7, pmin.y + 3), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), l1);
+            dl->AddText(ImVec2(pmin.x + 7, pmin.y + 21), ImGui::GetColorU32(ImVec4(0.7f, 0.95f, 1, 1)), l2);
         }
         if (g_espName) {
             std::string nameStr;

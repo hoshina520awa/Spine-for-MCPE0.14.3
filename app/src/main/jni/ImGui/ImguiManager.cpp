@@ -95,7 +95,7 @@ bool g_sneaking = false, g_jumping = false;
 float g_lmbFlash = 0.0f, g_rmbFlash = 0.0f;
 static double g_lmbTimes[16], g_rmbTimes[16];
 static int g_lmbIdx = 0, g_rmbIdx = 0;
-static int g_lmbCps = 0, g_rmbCps = 0;
+int g_lmbCps = 0, g_rmbCps = 0;
 
 // 可调配置
 static float kd_size = 46.0f;    // 键大小
