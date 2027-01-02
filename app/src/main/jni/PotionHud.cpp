@@ -50,6 +50,15 @@ static const char* roman(int level) {
     return "";
 }
 
+// 获取游戏内部的 MobEffect* 数组（mMobEffects, 24个指针）
+static MobEffect** getMobEffectsArr() {
+    static MobEffect** arr = nullptr;
+    if (!arr) {
+        arr = (MobEffect**)Main::findSymbol("_ZN9MobEffect11mMobEffectsE");
+    }
+    return arr;
+}
+
 static ImVec4 colorFromInt(int c) {
     float a = ((c >> 24) & 0xFF) / 255.0f;
     float r = ((c >> 16) & 0xFF) / 255.0f;
@@ -87,8 +96,9 @@ void PotionHudDraw() {
         int dur = e.duration;
         if (id <= 0 || dur <= 0) continue;
         int color = 0;
-        if (MobEffect::mobEffects && id < 32 && MobEffect::mobEffects[id]) {
-            color = MobEffect::mobEffects[id]->getColor();
+        MobEffect** arr = getMobEffectsArr();
+        if (arr && id >= 0 && id < 24 && arr[id]) {
+            color = arr[id]->getColor();
         }
         disp[n].id = id;
         disp[n].duration = dur;

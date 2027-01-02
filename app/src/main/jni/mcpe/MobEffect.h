@@ -5,7 +5,7 @@ class MobEffectInstance;  // 前向声明
 
 class MobEffect {
 public:
-    static MobEffect** mobEffects;
+    static MobEffect** mobEffects;  // _ZN9MobEffect11mMobEffectsE (用 getMobEffectsArr 拿)
     int getId() const;
     int getColor() const;        // _ZNK9MobEffect8getColorEv = *(int*)(this+8)
     bool hasIcon() const;
