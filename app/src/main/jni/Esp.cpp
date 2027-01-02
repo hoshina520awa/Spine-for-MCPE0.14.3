@@ -165,8 +165,9 @@ void EspDraw(float dt) {
         float boxW = boxH * 0.5f;       // 宽度约为高度一半
         float halfW = boxW * 0.5f;
         float hue = fmodf((float)ImGui::GetTime() * 0.35f + (float)i * 0.13f, 1.0f);
-        ImVec4 hc = ImGui::ColorConvertHSVtoRGB(hue, 0.95f, 1.0f); hc.w = 0.95f;
-        ImU32 col = ImGui::ColorConvertFloat4ToU32(hc);  // 炫彩
+        float cr, cg, cb;
+        ImGui::ColorConvertHSVtoRGB(hue, 0.95f, 1.0f, cr, cg, cb);
+        ImU32 col = ImGui::ColorConvertFloat4ToU32(ImVec4(cr, cg, cb, 0.95f));  // 炫彩
 
         if (g_espBox) {
             ImVec2 tl(hx - halfW, hy), br(hx + halfW, fy);
