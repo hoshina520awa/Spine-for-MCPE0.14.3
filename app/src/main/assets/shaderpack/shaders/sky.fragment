@@ -1,0 +1,148 @@
+#version 100
+
+varying vec4 color;
+varying highp vec3 worldPos;
+varying highp float fogDepth;
+
+uniform highp float TIME;
+uniform vec4 FOG_COLOR;
+
+// ========== ☁️ 云参数（给你拉到最明显）==========
+#define CLOUD_SCALE 0.015        // 云更大朵
+#define CLOUD_DENSITY 0.29       // 云量拉满（原版0.48）
+#define CLOUD_SOFTNESS 0.35      // 边缘更蓬松
+#define CLOUD_HEIGHT 120.0       // 云层高度
+#define CLOUD_THICKNESS 0.7      // 云层厚度
+
+// ========== 🎲 噪声（原汁原味）==========
+highp float rand(highp float n) {
+    return fract(sin(n) * 43758.5453);
+}
+
+highp float noise1(highp float p) {
+    highp float fl = floor(p);
+    highp float fr = fract(p);
+    return mix(rand(fl), rand(fl + 1.0), fr);
+}
+
+highp float noise2(highp vec2 p) {
+    highp float flx = floor(p.x);
+    highp float fly = floor(p.y);
+    highp float frx = fract(p.x);
+    highp float fry = fract(p.y);
+    
+    highp float a = rand(flx + fly * 1337.0);
+    highp float b = rand(flx + 1.0 + fly * 1337.0);
+    highp float c = rand(flx + (fly + 1.0) * 1337.0);
+    highp float d = rand(flx + 1.0 + (fly + 1.0) * 1337.0);
+    
+    return mix(mix(a, b, frx), mix(c, d, frx), fry);
+}
+
+// ========== ☁️ 暴力云层（6层拉满）==========
+highp float fbm(highp vec2 p, float time) {
+    highp float sum = 0.0;
+    highp float amp = 0.8;      // 振幅拉高
+    highp float freq = 0.8;     // 频率降低（云更大）
+    highp float total = 0.0;
+    
+    // 主云层：向右下飘
+    vec2 p1 = p * CLOUD_SCALE + vec2(time * 0.08, time * 0.05);
+    
+    // 6层分形，每层贡献都拉满
+    for(int i = 0; i < 6; i++) {
+        sum += noise2(p1 * freq) * amp;
+        total += amp;
+        amp *= 0.6;            // 衰减变慢（保留更多细节）
+        freq *= 1.8;           // 频率增长变缓（云更连贯）
+    }
+    float cloudA = sum / total;
+    
+    // 第二层云：反方向飘，密度更高
+    sum = 0.0;
+    amp = 0.9;
+    freq = 0.6;
+    vec2 p2 = p * CLOUD_SCALE * 1.2 - vec2(time * 0.06, time * 0.04);
+    for(int i = 0; i < 6; i++) {
+        sum += noise2(p2 * freq) * amp;
+        total += amp;
+        amp *= 0.6;
+        freq *= 1.8;
+    }
+    float cloudB = sum / total;
+    
+    // 第三层：高层薄云
+    sum = 0.0;
+    amp = 0.4;
+    freq = 0.4;
+    vec2 p3 = p * CLOUD_SCALE * 0.8 + vec2(time * 0.03, 0.0);
+    for(int i = 0; i < 4; i++) {
+        sum += noise2(p3 * freq) * amp;
+        total += amp;
+        amp *= 0.7;
+        freq *= 2.0;
+    }
+    float cloudC = sum / total;
+    
+    // 暴力混合三层云
+    return cloudA * 0.5 + cloudB * 0.4 + cloudC * 0.3;
+}
+
+void main()
+{
+    // ========== ☁️ 世界坐标转云UV ==========
+    vec2 cloudUV = worldPos.xz;
+    
+    // 让云铺满整个天空
+    cloudUV = cloudUV * 0.5;
+    
+    // ========== ☁️ 基础密度（拉满）==========
+    float density = fbm(cloudUV, TIME);
+    
+    // 暴力提升对比度：让云更白，天更蓝
+    density = pow(density, 0.7);  // gamma提亮
+    density = clamp(density * 1.3, 0.0, 1.0);  // 整体增益
+    
+    // ========== ☁️ 云层阈值（低阈值=全是云）==========
+    // 原版0.48，现在0.25，云量翻倍
+    float cloudLow = smoothstep(CLOUD_DENSITY - CLOUD_SOFTNESS, CLOUD_DENSITY + CLOUD_SOFTNESS, density * 1.2);
+    float cloudHigh = smoothstep(CLOUD_DENSITY - 0.15, CLOUD_DENSITY + 0.15, density * 1.5);
+    
+    // 两层云叠加
+    float cloudAlpha = cloudLow * 0.9 + cloudHigh * 0.4;
+    cloudAlpha = clamp(cloudAlpha, 0.0, 0.98);  // 不透明区域保留
+    
+    // 云的形状增强：让云有蓬松的团块感
+    cloudAlpha = cloudAlpha * (0.8 + density * 0.4);
+    
+    // ========== ☀️ 光照（更强烈的立体感）==========
+    // 太阳方向（左上）
+    vec3 sunDir = normalize(vec3(0.7, 0.7, 0.3));
+    
+    // 基于噪声值的光照（让云有凹凸感）
+    float lightBase = density * 0.8 + 0.4;
+    float lightDot = dot(vec3(0.0, 1.0, 0.0), sunDir) * 0.5 + 0.5;
+    
+    // 亮部非常白，暗部带蓝灰
+    vec3 lightColor = mix(
+        vec3(0.56, 0.62, 0.85),   // 暗部更深更冷
+        vec3(1.06, 1.0, 0.92),    // 亮部更暖更亮
+        lightBase * 0.95
+    );
+    
+    // 云的颜色：纯白底子+光照染色
+    vec3 cloudBaseColor = vec3(1.0, 1.0, 1.0);
+    vec3 cloudColor = cloudBaseColor * lightColor * (0.8 + density * 0.5);
+    
+    // ========== 🌫️ 雾混合（让远处云淡一些）==========
+    float dist = abs(worldPos.z);
+    float fogFactor = clamp(dist / 300.0, 0.0, 0.8);
+    fogFactor = pow(fogFactor, 1.2);
+    
+    vec3 finalCloudColor = mix(cloudColor, FOG_COLOR.rgb, fogFactor * 0.55);
+    float finalAlpha = cloudAlpha * (1.0 - fogFactor * 0.25);
+    
+    // ========== 🎨 输出 ==========
+    // 如果不乘color.rgb，云就是纯白的
+    gl_FragColor = vec4(finalCloudColor, finalAlpha);
+}

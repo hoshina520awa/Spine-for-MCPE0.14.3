@@ -1,0 +1,33 @@
+#version 100
+
+uniform MAT4 WORLDVIEWPROJ;
+uniform float RENDER_DISTANCE;
+uniform vec4 FOG_COLOR;
+uniform vec4 CURRENT_COLOR;
+
+attribute mediump vec4 POSITION;
+attribute vec4 COLOR;
+
+varying vec4 color;
+
+const float fogNear = 0.9;
+
+const vec3 inverseLightDirection = vec3(0.62, 0.78, 0.0);
+const float ambient = 0.7;
+
+void main()
+{
+    POS4 pos = WORLDVIEWPROJ * POSITION;
+ 	gl_Position = pos;
+
+ 	color = COLOR * CURRENT_COLOR;
+ 	// 云受天空色染色（日夜一致，黄昏泛橙）
+ 	color.rgb = mix(color.rgb, FOG_COLOR.rgb, 0.18);
+ 	color.rgb *= 1.02;
+
+ 	float depth = pos.z / RENDER_DISTANCE;
+ 	float fog = max(depth - fogNear, 0.0);
+
+ 	color.a *= 1.0 - fog;
+
+}

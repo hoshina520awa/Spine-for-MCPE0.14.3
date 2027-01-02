@@ -1,0 +1,73 @@
+#version 100
+
+uniform MAT4	WORLDVIEWPROJ;
+uniform vec4	POSITION_OFFSET;
+uniform vec4	VELOCITY;
+uniform vec4	ALPHA;
+uniform vec4	VIEW_POSITION;
+uniform vec4	SIZE_SCALE;
+uniform vec4	LIGHTING;
+uniform vec4	FORWARD;
+uniform vec4	UV_INFO;
+uniform vec4	PARTICLE_BOX;
+uniform vec4	FOG_COLOR;
+uniform vec2	FOG_CONTROL;
+uniform float	RENDER_DISTANCE;
+uniform highp float TIME;  // 新增
+
+attribute mediump vec4 POSITION;
+attribute vec2 TEXCOORD_0;
+attribute vec4 COLOR;
+
+varying vec2 uv;
+varying vec4 color;
+varying vec4 worldPosition;
+varying vec4 fogColor;
+
+void main()
+{
+	float spriteSelector = COLOR.x*255.0;
+	uv = UV_INFO.xy + (TEXCOORD_0 * UV_INFO.zw);
+	uv.x += spriteSelector * UV_INFO.z;
+
+	vec3 pos = POSITION.xyz;
+		
+	// 风向影响位置（随时间偏移）
+	vec2 windDir = vec2(0.8, 0.6);  // 西北风
+	float windSpeed = 2.5;
+	pos.x += TIME * windSpeed * windDir.x;
+	pos.z += TIME * windSpeed * windDir.y;
+	
+	// 下落角度 - 斜着飘
+	pos.y -= TIME * 3.0;  // 下落速度
+	pos.x += TIME * 1.5;  // X方向偏移
+	pos.z += TIME * 1.2;  // Z方向偏移
+	
+	pos.xyz += POSITION_OFFSET.xyz;
+	pos.xyz = mod(pos.xyz, PARTICLE_BOX.xyz);
+	pos.xyz -= PARTICLE_BOX.xyz * 0.5;
+	pos.xyz += FORWARD.xyz;
+	
+	vec4 worldPositionBottom = vec4(pos.xyz, 1.0);
+	vec4 worldPositionTop = vec4(worldPositionBottom.xyz + (VELOCITY.xyz * SIZE_SCALE.y), 1.0);
+
+	vec4 bottom = WORLDVIEWPROJ * worldPositionBottom;
+	vec4 top = WORLDVIEWPROJ * worldPositionTop;
+	
+	vec2 dir = normalize((top.xy/top.w) - (bottom.xy/bottom.w));
+	vec2 dirPerp = normalize(vec2(-dir.y, dir.x));
+
+	gl_Position = mix(top, bottom, TEXCOORD_0.y);
+	gl_Position.xy += (0.5 - TEXCOORD_0.x) * dirPerp * SIZE_SCALE.x;
+	
+	color = ALPHA.rgba;
+
+	fogColor.rgb = FOG_COLOR.rgb;
+	fogColor.a = clamp(((bottom.z / RENDER_DISTANCE) - FOG_CONTROL.x) / (FOG_CONTROL.y - FOG_CONTROL.x), 0.0, 1.0);
+
+	worldPositionBottom.xz *= 1.0 / 64.0;
+	worldPositionBottom.xz += 0.5;
+	worldPositionBottom.y += VIEW_POSITION.y - 0.5;
+	worldPositionBottom.y *= 1.0/255.0;
+	worldPosition = worldPositionBottom;
+}

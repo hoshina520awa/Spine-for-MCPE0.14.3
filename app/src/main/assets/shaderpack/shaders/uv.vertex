@@ -1,0 +1,33 @@
+#version 100
+
+uniform MAT4 WORLDVIEWPROJ;
+
+attribute mediump vec4 POSITION;
+attribute vec2 TEXCOORD_0;
+
+varying vec2 uv;
+
+// ========== ☀️ 太阳旋转参数 ==========
+const float cos18 = 0.9510565;  // cos(18°)
+const float sin18 = 0.3090171;  // sin(18°)
+const float scale = 1.45;       // 太阳大小
+
+void main()
+{
+    vec3 pos = POSITION.xyz;
+    
+    // ===== ☀️ 太阳旋转魔法 =====
+    // 1. 放大！让太阳更圆
+    pos.xz *= scale;
+    
+    // 2. 旋转18度！Solar作者の恶趣味
+    float x = pos.x * cos18 - pos.z * (-sin18);
+    float z = pos.x * (-sin18) + pos.z * cos18;
+    pos.xz = vec2(x, z);
+    
+    // 3. 投影矩阵
+    gl_Position = WORLDVIEWPROJ * vec4(pos, 1.0);
+    
+    // 4. 传递UV坐标
+    uv = TEXCOORD_0;
+}

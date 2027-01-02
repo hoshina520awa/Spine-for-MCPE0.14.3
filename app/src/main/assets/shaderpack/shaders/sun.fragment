@@ -1,0 +1,25 @@
+#version 100
+
+varying vec2 uv;
+
+uniform vec4 CURRENT_COLOR;
+uniform sampler2D TEXTURE_0;
+
+void main()
+{
+    vec2 p = uv - 0.5;
+    float r = length(p);
+
+    // 太阳纹理保持约 1.45x 大小（中间区域，3.0/1.45≈2.07）
+    vec2 sunUV = p * 2.07 + 0.5;
+    vec4 disk = texture2D(TEXTURE_0, sunUV);
+
+    // 光晕：中心最强、quad 边缘衰减到 0（加法混合）
+    float glow = pow(clamp(1.0 - r * 2.0, 0.0, 1.0), 2.0);
+
+    // 太阳圆盘 + 暖色光晕
+    vec3 col = disk.rgb * disk.a;
+    col += vec3(1.0, 0.86, 0.6) * glow * 0.42;
+
+    gl_FragColor = vec4(col * CURRENT_COLOR.rgb, 1.0);
+}

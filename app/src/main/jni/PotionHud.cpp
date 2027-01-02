@@ -140,9 +140,9 @@ void PotionHudDraw() {
         char nameBuf[64];
         snprintf(nameBuf, sizeof(nameBuf), "%s %s", name, rm);
 
-        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 1.0f),
+        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 2.0f),
             ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)), nameBuf);
-        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 14.0f),
+        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 18.0f),
             ImGui::GetColorU32(ImVec4(0.7f, 0.7f, 0.7f, 1.0f)), timeBuf);
         // 效果之间加横线（最后一个不加）
         if (i < n - 1) {
