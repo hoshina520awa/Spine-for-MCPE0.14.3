@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
 
+class MobEffectInstance;  // 前向声明
+
 class MobEffect {
 public:
     static MobEffect** mobEffects;
