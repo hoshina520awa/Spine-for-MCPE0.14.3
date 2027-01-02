@@ -52,7 +52,7 @@ public:
     
     void onLightningHit();
     void setSize(float,float);
-    std::string* getNameTag() ;
+    std::string* getNameTag() const; // _ZNK6Entity10getNameTagEv
 	void setNameTag(std::string const&);
     void setNameTagVisible(bool);
     bool isInvisible(); // _ZN6Entity11isInvisibleEv

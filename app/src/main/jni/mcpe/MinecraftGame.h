@@ -33,7 +33,7 @@ public:
     static MinecraftClient *getInstance();
     GuiData *getGuiData();
     bool isInGame();
-    Entity *getCameraEntity();
+    Entity *getCameraEntity() const; // _ZNK15MinecraftClient15getCameraEntityEv
     void setCameraEntity(Entity *entity);
     Minecraft* getServer();
     LocalPlayer* getLocalPlayer();
