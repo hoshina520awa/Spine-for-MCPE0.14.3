@@ -153,7 +153,7 @@ void EspDraw(float dt) {
     float rawYaw = camEnt->yaw, rawPitch = camEnt->pitch;
     float yaw = rawYaw * 3.14159265f / 180.0f;     // 可能存的是角度，转弧度
     float pitch = rawPitch * 3.14159265f / 180.0f;
-    Vec3 view(-sinf(yaw) * cosf(pitch), -sinf(pitch), cosf(yaw) * cosf(pitch));
+    Vec3 view(-sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
     static double s_lastLog = -10.0;
     if (ImGui::GetTime() - s_lastLog > 2.0) {
         s_lastLog = ImGui::GetTime();
@@ -182,11 +182,9 @@ void EspDraw(float dt) {
         ImGui::ColorConvertHSVtoRGB(hue, 0.95f, 1.0f, cr, cg, cb);
         ImU32 col = ImGui::ColorConvertFloat4ToU32(ImVec4(cr, cg, cb, 0.95f));  // 炫彩
 
-        if (g_espBox) {
-            ImVec2 tl(hx - halfW, hy), br(hx + halfW, fy);
-            dl->AddRect(tl, br, col, 0.0f, 0, 1.5f);
-        }
-        if (dist <= g_nearRange) {
+        bool near = (dist <= g_nearRange);
+        if (near) {
+            // 靠近：只画面板（不画框和名字）
             Mob* m = (Mob*)e;
             int hp = m->getHealth(), maxHp = m->getMaxHealth();
             std::string nameStr2;
@@ -198,22 +196,28 @@ void EspDraw(float dt) {
             snprintf(l2, sizeof(l2), "HP %d/%d  LMB %d  RMB %d", hp, maxHp, g_lmbCps, g_rmbCps);
             ImVec2 t1 = ImGui::CalcTextSize(l1);
             ImVec2 t2 = ImGui::CalcTextSize(l2);
-            float pw2 = (t1.x > t2.x ? t1.x : t2.x) + 14.0f;
-            ImVec2 pmin(hx - pw2 * 0.5f, hy - 58.0f);
+            float pw2 = (t1.x > t2.x ? t1.x : t2.x) + 22.0f;
+            ImVec2 pmin(hx - pw2 * 0.5f, hy - 68.0f);
             ImVec2 pmax(hx + pw2 * 0.5f, hy - 6.0f);
-            dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.8f)), 6.0f);
-            dl->AddRect(pmin, pmax, col, 6.0f, 0, 2.0f);
-            dl->AddText(ImVec2(pmin.x + 10, pmin.y + 6), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), l1);
-            dl->AddText(ImVec2(pmin.x + 10, pmin.y + 28), ImGui::GetColorU32(ImVec4(0.7f, 0.95f, 1, 1)), l2);
-        }
-        if (g_espName) {
-            std::string nameStr;
-            std::string* nt = e->getNameTag();
-            if (nt && !nt->empty()) nameStr = *nt;
-            else nameStr = Entity::getEntityName((EntityType)e->getTypeId());
-            const char* name = nameStr.c_str();
-            ImVec2 ts = ImGui::CalcTextSize(name);
-            dl->AddText(ImVec2(hx - ts.x * 0.5f, hy - ts.y - 2.0f), col, name);
+            dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.85f)), 7.0f);
+            dl->AddRect(pmin, pmax, col, 7.0f, 0, 2.0f);
+            dl->AddText(ImVec2(pmin.x + 12, pmin.y + 9), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), l1);
+            dl->AddText(ImVec2(pmin.x + 12, pmin.y + 33), ImGui::GetColorU32(ImVec4(0.7f, 0.95f, 1, 1)), l2);
+        } else {
+            // 远处：画框 + 名字
+            if (g_espBox) {
+                ImVec2 tl(hx - halfW, hy), br(hx + halfW, fy);
+                dl->AddRect(tl, br, col, 0.0f, 0, 1.5f);
+            }
+            if (g_espName) {
+                std::string nameStr;
+                std::string* nt = e->getNameTag();
+                if (nt && !nt->empty()) nameStr = *nt;
+                else nameStr = Entity::getEntityName((EntityType)e->getTypeId());
+                const char* name = nameStr.c_str();
+                ImVec2 ts = ImGui::CalcTextSize(name);
+                dl->AddText(ImVec2(hx - ts.x * 0.5f, hy - ts.y - 2.0f), col, name);
+            }
         }
     }
 }
