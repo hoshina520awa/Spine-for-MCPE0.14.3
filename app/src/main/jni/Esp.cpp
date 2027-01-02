@@ -33,6 +33,10 @@ static float g_attackRange = 4.5f;  // 攻击距离
 static float g_nearRange = 6.0f;    // 靠近显示面板的距离
 static float g_espFov = 60.0f;      // 视野角（可调）
 static float g_eyeHeight = 1.62f;   // 眼睛高度（可调）
+static bool g_aimAssist = true;
+static float g_aimStrength = 0.12f;   // 辅瞄幅度（小）
+static float g_aimAngle = 14.0f;      // 辅瞄触发角度（度）
+static float g_aimRange = 20.0f;      // 辅瞄触发距离
 
 static const char* kEspCfg = "/storage/emulated/0/games/com.mojang/esp_config.txt";
 static void espLoadCfg() {
@@ -113,11 +117,6 @@ static void collectPlayers(std::vector<Entity*>& out, Entity* local) {
 }
 
 // ============ 辅瞄（幅度小，世界坐标计算，不依赖屏幕投影）============
-static bool g_aimAssist = true;
-static float g_aimStrength = 0.12f;   // 幅度（小）
-static float g_aimAngle = 14.0f;      // 触发角度（度）
-static float g_aimRange = 20.0f;      // 触发距离
-
 static float wrapDeg(float a) {
     a = fmodf(a, 360.0f);
     if (a > 180.0f) a -= 360.0f;
