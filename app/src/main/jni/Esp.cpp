@@ -144,8 +144,15 @@ void EspDraw(float dt) {
     if (!camEnt) camEnt = (Entity*)local;
     Vec3 camPos = camEnt->getPos();
     camPos.y += 1.62f;  // 眼睛高度
-    float yaw = camEnt->yaw, pitch = camEnt->pitch;
+    float rawYaw = camEnt->yaw, rawPitch = camEnt->pitch;
+    float yaw = rawYaw * 3.14159265f / 180.0f;     // 可能存的是角度，转弧度
+    float pitch = rawPitch * 3.14159265f / 180.0f;
     Vec3 view(-sinf(yaw) * cosf(pitch), -sinf(pitch), cosf(yaw) * cosf(pitch));
+    static double s_lastLog = -10.0;
+    if (ImGui::GetTime() - s_lastLog > 2.0) {
+        s_lastLog = ImGui::GetTime();
+        AddLog("[ESP] yaw=%.2f pitch=%.2f camPos=(%.1f,%.1f,%.1f)", rawYaw, rawPitch, camPos.x, camPos.y, camPos.z);
+    }
     float fovY = 60.0f * 3.14159265f / 180.0f;
 
     std::vector<Entity*> players;

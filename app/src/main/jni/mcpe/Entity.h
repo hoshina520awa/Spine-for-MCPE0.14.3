@@ -38,6 +38,7 @@ public:
 	struct Entity* rider; //260
 	struct Entity* riding; //264 
     const Vec3& getPos() const;
+    Vec3 getViewVector(float) const; // _ZNK6Entity13getViewVectorEf
     const Vec3& getPosOld() const;
 	BlockSource* getRegion() const;
 	void setRot(Vec2 const&);
