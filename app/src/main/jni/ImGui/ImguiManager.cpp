@@ -709,7 +709,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
             const char* bt = "By Bochs";
             int n = (int)strlen(bt);
             float bw = n * 11.0f;
-            ImGui::SetNextWindowPos(ImVec2((float)imgui_Width - bw - 14.0f, (float)imgui_Height - 45.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2(14.0f, 40.0f), ImGuiCond_Always);
             ImGui::Begin("##bochs", nullptr,
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |

@@ -163,7 +163,7 @@ void EspDraw(float dt) {
     float rawYaw = camEnt->yaw, rawPitch = camEnt->pitch;
     float yaw = rawYaw * 3.14159265f / 180.0f;     // 可能存的是角度，转弧度
     float pitch = rawPitch * 3.14159265f / 180.0f;
-    Vec3 view(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
+    Vec3 view(-sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
     static double s_lastLog = -10.0;
     if (ImGui::GetTime() - s_lastLog > 2.0) {
         s_lastLog = ImGui::GetTime();
