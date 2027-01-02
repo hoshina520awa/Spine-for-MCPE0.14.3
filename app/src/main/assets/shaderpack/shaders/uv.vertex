@@ -1,33 +1,38 @@
-#version 100
+// __multiversion__
+// This signals the loading code to prepend either #version 100 or #version 300 es as apropriate.
 
-uniform MAT4 WORLDVIEWPROJ;
+// To use centroid sampling we need to have version 300 es shaders, which requires changing:
+// attribute to in
+// varying to out when in vertex shaders or in when in fragment shaders
+// defining an out vec4 FragColor and replacing uses of gl_FragColor with FragColor
+// texture2D to texture
+#if __VERSION__ >= 300
+#define attribute in
+#define varying out
 
-attribute mediump vec4 POSITION;
-attribute vec2 TEXCOORD_0;
+#ifdef MSAA_FRAMEBUFFER_ENABLED
+#define _centroid centroid
+#else
+#define _centroid
+#endif
+
+_centroid out vec2 uv;
+
+#else
 
 varying vec2 uv;
 
-// ========== ☀️ 太阳旋转参数 ==========
-const float cos18 = 0.9510565;  // cos(18°)
-const float sin18 = 0.3090171;  // sin(18°)
-const float scale = 1.45;       // 太阳大小
+#endif
+
+uniform MAT4 WORLDVIEWPROJ;
+
+attribute POS4 POSITION;
+attribute vec2 TEXCOORD_0;
+
 
 void main()
 {
-    vec3 pos = POSITION.xyz;
-    
-    // ===== ☀️ 太阳旋转魔法 =====
-    // 1. 放大！让太阳更圆
-    pos.xz *= scale;
-    
-    // 2. 旋转18度！Solar作者の恶趣味
-    float x = pos.x * cos18 - pos.z * (-sin18);
-    float z = pos.x * (-sin18) + pos.z * cos18;
-    pos.xz = vec2(x, z);
-    
-    // 3. 投影矩阵
-    gl_Position = WORLDVIEWPROJ * vec4(pos, 1.0);
-    
-    // 4. 传递UV坐标
+    gl_Position = WORLDVIEWPROJ * POSITION;
+
     uv = TEXCOORD_0;
 }

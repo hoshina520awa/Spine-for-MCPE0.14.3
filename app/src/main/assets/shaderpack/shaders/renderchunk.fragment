@@ -1,165 +1,60 @@
-#version 100
+// __multiversion__
+// This signals the loading code to prepend either #version 100 or #version 300 es as apropriate.
 
+// To use centroid sampling we need to have version 300 es shaders, which requires changing:
+// attribute to in
+// varying to out when in vertex shaders or in when in fragment shaders
+// defining an out vec4 FragColor and replacing uses of gl_FragColor with FragColor
+// texture2D to texture
+#if __VERSION__ >= 300
+
+// version 300 code
+
+#ifdef MSAA_FRAMEBUFFER_ENABLED
+#define _centroid centroid
+#else
+#define _centroid
+#endif
+
+#if defined(TEXEL_AA) && defined(TEXEL_AA_FEATURE)
+_centroid in highp vec2 uv0;
+_centroid in highp vec2 uv1;
+#else
+_centroid in vec2 uv0;
+_centroid in vec2 uv1;
+#endif
+
+#define varying in
+#define texture2D texture
+out vec4 FragColor;
+#define gl_FragColor FragColor
+
+#else
+
+// version 100 code
 varying vec2 uv0;
 varying vec2 uv1;
+
+#endif
+
+
 varying vec4 color;
-varying highp vec3 worldPos;
-varying highp vec3 viewDir;
-varying float waterFlag;
 
 #ifdef FOG
-    varying vec4 fogColor;
+varying vec4 fogColor;
 #endif
+
+#ifdef NEAR_WATER
+varying float cameraDist;
+#endif
+
+#include "shaders/util.h"
 
 uniform sampler2D TEXTURE_0;
 uniform sampler2D TEXTURE_1;
 uniform sampler2D TEXTURE_2;
-uniform highp float TIME;
 
-// ========== 🌊 水面波浪噪声 ==========
-highp float waterNoise(vec2 p) {
-    float wave1 = sin(p.x * 6.0 + TIME * 2.5) * cos(p.y * 5.0 + TIME * 1.8);
-    float wave2 = sin(p.x * 10.0 - TIME * 2.0) * cos(p.y * 8.0 + TIME * 2.2);
-    float wave3 = sin(p.x * 15.0 + p.y * 12.0 + TIME * 3.0);
-    return (wave1 * 0.5 + wave2 * 0.3 + wave3 * 0.2) * 0.4 + 0.6;
-}
-
-// ========== ☁️ 云噪声 ==========
-highp float cloudNoise(vec2 p) {
-    float n1 = fract(sin(p.x * 8.0 + p.y * 6.0) * 43758.5453);
-    float n2 = fract(sin(p.x * 16.0 - p.y * 12.0) * 3782.288);
-    float n3 = fract(sin(p.x * 32.0 + p.y * 24.0) * 1054.739);
-    return (n1 * 0.5 + n2 * 0.3 + n3 * 0.2);
-}
-
-// ========== 🌤️ 真实天空颜色 ==========
-vec3 getSkyColor(vec3 dir, float time) {
-    vec3 zenith = vec3(0.25, 0.55, 0.95);
-    vec3 horizon = vec3(0.75, 0.85, 1.0);
-    
-    float height = max(dir.y, 0.0);
-    height = pow(height, 0.6);
-    
-    vec3 sunDir = normalize(vec3(0.6, 0.8, 0.4));
-    float sunDot = max(dot(dir, sunDir), 0.0);
-    float sunGlow = pow(sunDot, 32.0) * 2.0;
-    
-    vec3 sky = mix(horizon, zenith, height);
-    sky += vec3(1.0, 0.9, 0.7) * sunGlow * 0.5;
-    
-    return sky;
-}
-
-// ========== ☁️ 体积云 ==========
-vec4 getVolumetricClouds(vec2 uv, float time) {
-    vec2 flow1 = uv * 0.4 + vec2(time * 0.03, time * 0.02);
-    vec2 flow2 = uv * 0.7 - vec2(time * 0.02, time * 0.01);
-    vec2 flow3 = uv * 1.2 + vec2(time * 0.01, 0.0);
-    
-    float cloud1 = cloudNoise(flow1);
-    float cloud2 = cloudNoise(flow2);
-    float cloud3 = cloudNoise(flow3);
-    
-    cloud1 = smoothstep(0.45, 0.85, cloud1);
-    cloud2 = smoothstep(0.48, 0.78, cloud2);
-    cloud3 = smoothstep(0.5, 0.7, cloud3) * 0.5;
-    
-    float density = clamp(cloud1 * 0.6 + cloud2 * 0.3 + cloud3 * 0.2, 0.0, 0.9);
-    float light = 0.7 + uv.y * 0.4;
-    vec3 cloudColor = vec3(1.0, 0.98, 0.95) * light;
-    
-    return vec4(cloudColor, density);
-}
-
-// ========== 🌊 水面法线 ==========
-vec3 getWaterNormal(vec3 pos, float time) {
-    vec2 uv = pos.xz * 0.2;
-    float wave1 = waterNoise(uv + vec2(time * 0.1, 0.0));
-    float wave2 = waterNoise(uv + vec2(0.0, time * 0.1));
-    float wave3 = waterNoise(uv * 2.0 + vec2(time * 0.2, time * 0.15));
-    
-    float nx = (wave1 - 0.5) * 1.2 + (wave3 - 0.5) * 0.6;
-    float nz = (wave2 - 0.5) * 1.2 + (wave3 - 0.5) * 0.6;
-    
-    return normalize(vec3(nx, 1.0, nz));
-}
-
-// ========== 🧱 精准方块类型检测 ==========
-int getBlockType(vec4 color, vec2 uv0, float uv1x) {
-    // 树叶检测：绿色且是透明纹理
-    if (color.g > 0.3 && color.g > color.r * 1.2 && color.g > color.b * 1.2) {
-        // 检查是否是树叶（通常uv0会有特定图案）
-        if (uv0.x > 0.1 && uv0.x < 0.9 && uv0.y > 0.1 && uv0.y < 0.9) {
-            return 7;  // 树叶
-        }
-    }
-    
-    // 石头检测：灰色调
-    if (abs(color.r - color.g) < 0.1 && abs(color.g - color.b) < 0.1 && color.r > 0.3 && color.r < 0.7) {
-        return 8;  // 石头
-    }
-    
-    // 冰：浅蓝色且高亮度
-    if (color.r > 0.7 && color.g > 0.8 && color.b > 0.9) {
-        return 6;  // 冰
-    }
-    
-    // 金块：金色且高亮度
-    if (color.r > 0.8 && color.g > 0.6 && color.b < 0.3 && uv1x > 0.8) {
-        return 1;  // 金块
-    }
-    
-    // 铁块：银灰色
-    if (color.r > 0.5 && color.g > 0.5 && color.b > 0.5 && 
-        abs(color.r - color.g) < 0.1 && abs(color.g - color.b) < 0.1 && uv1x > 0.7) {
-        return 2;  // 铁块
-    }
-    
-    return 0;  // 其他
-}
-
-// ========== 🎯 获取反射强度 ==========
-float getReflectivity(int blockType) {
-    if (blockType == 1) return 0.6;  // 金块
-    if (blockType == 2) return 0.5;  // 铁块
-    if (blockType == 6) return 0.8;  // 冰 - 增强反射！
-    return 0.0;
-}
-
-// ========== 🔄 计算平滑法线 ==========
-vec3 getSmoothNormal(vec3 pos, int blockType) {
-    vec3 normal = vec3(0.0, 1.0, 0.0);
-    
-    if (blockType == 6) {
-        // 冰：非常平滑，但有微光闪烁
-        float noise1 = cloudNoise(pos.xz * 0.1 + TIME * 0.05);
-        float noise2 = cloudNoise(pos.xz * 0.2 - TIME * 0.03);
-        normal.x = (noise1 - 0.5) * 0.05;
-        normal.z = (noise2 - 0.5) * 0.05;
-    } else {
-        float nx = sin(pos.x * 5.0 + pos.z * 3.0) * cos(pos.z * 4.0 + pos.x * 2.0);
-        float nz = cos(pos.x * 4.0 - pos.z * 5.0) * sin(pos.z * 3.0 - pos.x * 2.0);
-        normal.x = nx * 0.15;
-        normal.z = nz * 0.15;
-    }
-    
-    return normalize(normal);
-}
-
-// ========== 🌈 获取环境反射 ==========
-vec3 getEnvironmentReflection(vec3 pos, vec3 normal, vec3 viewDir, int blockType) {
-    vec3 reflectDir = reflect(normalize(viewDir), normal);
-    vec3 skyColor = getSkyColor(reflectDir, TIME);
-    
-    if (blockType == 6) {
-        // 冰：加一点蓝色调
-        skyColor = mix(skyColor, vec3(0.7, 0.8, 1.0), 0.3);
-    }
-    
-    return skyColor;
-}
-
-// ========== 电影级色调映射（ACES 近似）==========
+// ============ 光影: ACES 色调映射 ============
 vec3 acesTonemap(vec3 x) {
     const float a = 2.51;
     const float b = 0.03;
@@ -169,146 +64,73 @@ vec3 acesTonemap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-// ========== 电影级调色：高饱和 + S曲线 + 青橙分离色调 ==========
+// ============ 光影: 电影级调色（高饱和 + S曲线 + 青橙色调） ============
 vec3 colorGrade(vec3 c) {
     float luma = dot(c, vec3(0.299, 0.587, 0.114));
-    // 饱和度
-    c = mix(vec3(luma), c, 1.28);
-    // 对比度（S曲线）
-    c = (c - 0.5) * 1.14 + 0.5;
-    // 青橙分离色调：阴影偏青、高光偏暖（好莱坞调色）
+    c = mix(vec3(luma), c, 1.28);          // 饱和度
+    c = (c - 0.5) * 1.14 + 0.5;            // 对比度 S曲线
     vec3 shadowTint = vec3(0.90, 0.98, 1.10);
-    vec3 highTint  = vec3(1.10, 1.01, 0.89);
+    vec3 highTint   = vec3(1.10, 1.01, 0.89);
     c *= mix(shadowTint, highTint, smoothstep(0.15, 0.85, luma));
     return clamp(c, 0.0, 1.0);
 }
 
 void main()
 {
-    // 基础纹理采样
-    vec4 diffuse = texture2D(TEXTURE_0, uv0);
-    vec4 inColor = color;
-    float texAlpha = diffuse.a;   // 记录贴图原始 alpha，用于正确的裁切
-    
-    // 检测方块类型
-    int blockType = getBlockType(inColor, uv0, uv1.x);
-    
-    // ========== 💧 水面效果 ==========
-    if (waterFlag > 0.5) {
-        vec3 normal = getWaterNormal(worldPos, TIME);
-        vec3 incident = normalize(viewDir);
-        vec3 reflected = reflect(incident, normal);
-        
-        vec3 skyColor = getSkyColor(reflected, TIME);
-        vec2 cloudUV = reflected.xz * 0.5 / (abs(reflected.y) + 0.2);
-        vec4 clouds = getVolumetricClouds(cloudUV, TIME);
-        
-        vec3 waterBase = vec3(0.1, 0.2, 0.35);
-        float lightFactor = clamp(uv1.x * 1.2, 0.4, 1.2);
-        
-        vec3 reflection = mix(skyColor, clouds.rgb, clouds.a * 0.8);
-        vec3 waterColor = mix(waterBase * lightFactor, reflection, 0.7);
-        
-        vec3 sunDir = normalize(vec3(0.6, 0.8, 0.4));
-        float spec = pow(max(0.0, dot(reflected, sunDir)), 16.0);
-        float specBroad = pow(max(0.0, dot(reflected, sunDir)), 3.0);
-        waterColor += vec3(1.0, 0.95, 0.9) * spec * 0.4 * lightFactor;
-        waterColor += vec3(1.0, 0.8, 0.45) * specBroad * 0.22 * lightFactor;  // 阳光路径
-        
-        float shore = 1.0 - clamp(abs(worldPos.y) * 5.0, 0.0, 1.0);
-        waterColor = mix(waterColor, vec3(0.8, 0.85, 0.9), shore * 0.3);
-        
-        float dist = length(viewDir);
-        float alpha = mix(0.7, 0.9, clamp(dist / 40.0, 0.0, 1.0));
-        
-        diffuse.rgb = waterColor;
-        diffuse.a = alpha;
-        
-    } else {
-        // ===== 非水面 =====
-        
-        // 基础颜色和alpha
-#ifdef SEASONS
-        // SEASONS：inColor 是草色UV+光照，不是颜色。
-        // getBlockType 拿它检测会误判成冰/石头，导致草叶出现青色/发黑补丁，
-        // 所以草、叶这类季节材质直接走原版分支，不做任何特殊处理。
-        vec4 finalColor = diffuse;
+#if !defined(TEXEL_AA) || !defined(TEXEL_AA_FEATURE)
+	vec4 diffuse = texture2D( TEXTURE_0, uv0 );
 #else
-        vec4 finalColor = diffuse * inColor;
-
-        // 树叶特殊处理 - 确保alpha正确
-        if (blockType == 7) {
-            // 树叶保持原样，不反射
-            finalColor.a = inColor.a;
-        }
-        // 石头特殊处理 - 不要变蓝
-        else if (blockType == 8) {
-            // 石头保持灰色，不加反射
-            finalColor.rgb = diffuse.rgb * inColor.rgb;
-        }
-        // 反射方块
-        else {
-            float reflectivity = getReflectivity(blockType);
-
-            if (reflectivity > 0.0) {
-                vec3 normal = getSmoothNormal(worldPos, blockType);
-                vec3 reflection = getEnvironmentReflection(worldPos, normal, viewDir, blockType);
-
-                if (blockType == 6) {
-                    // 冰：反射更明显，保留更多冰的质感
-                    finalColor.rgb = mix(finalColor.rgb, reflection, reflectivity * 0.7);
-                    // 加一点冰的蓝色
-                    finalColor.rgb = mix(finalColor.rgb, vec3(0.8, 0.9, 1.0), 0.2);
-                } else {
-                    finalColor.rgb = mix(finalColor.rgb, reflection, reflectivity * 0.5);
-                }
-            }
-        }
+	vec4 diffuse = texture2D_AA(TEXTURE_0, uv0 );
 #endif
-        
-        diffuse = finalColor;
-    }
-    
-    // ===== 原版光照流水线 =====
+
+	vec4 inColor = color;
+	
 #ifdef SEASONS_FAR
-    diffuse.a = 1.0;
-    inColor.b = 1.0;
+	diffuse.a = 1.0;
+	inColor.b = 1.0;
 #endif
 
 #ifdef ALPHA_TEST
-    if(texAlpha < 0.5) discard;
+	if(diffuse.a < 0.5)
+	 	discard;
 #endif
-
-    diffuse = diffuse * texture2D(TEXTURE_1, uv1);
+	
+	diffuse = diffuse * texture2D( TEXTURE_1, uv1 );
 
 #ifndef SEASONS
-    #if !defined(ALPHA_TEST) && !defined(BLEND)
-        diffuse.a = inColor.a;
-    #elif defined(BLEND)
-        diffuse.a *= inColor.a;
-    #endif
-#else
-    vec2 uv = inColor.xy;
-    uv.y += 1.0 / 512.0;
-    diffuse.rgb *= mix(vec3(1.0,1.0,1.0), texture2D(TEXTURE_2, uv).rgb*2.0, inColor.b);
-    diffuse.rgb *= inColor.aaa;
-    diffuse.a = 1.0;
-#endif
 
-#ifdef NEAR_WATER
-    diffuse.a = 0.85;
+#if !defined(ALPHA_TEST) && !defined(BLEND)
+	diffuse.a = inColor.a;
+#elif defined(BLEND)
+	diffuse.a *= inColor.a;
+	#ifdef NEAR_WATER
+		float alphaFadeOut = clamp(cameraDist, 0.0, 1.0);
+		diffuse.a = mix(diffuse.a, 1.0, alphaFadeOut);
+	#endif
+#endif	
+	
+	diffuse.rgb *= inColor.rgb;
+#else
+	vec2 uv = inColor.xy;
+	diffuse.rgb *= mix(vec3(1.0,1.0,1.0), texture2D( TEXTURE_2, uv).rgb*2.0, inColor.b);
+	diffuse.rgb *= inColor.aaa;
+	diffuse.a = 1.0;
 #endif
 
 #ifdef FOG
-    diffuse.rgb = mix(diffuse.rgb, fogColor.rgb, fogColor.a);
+	diffuse.rgb = mix( diffuse.rgb, fogColor.rgb, fogColor.a );
 #endif
 
-    // ===== 泛光 + 电影级调色 =====
-    // 高亮像素上推，ACES 平滑滚降形成光晕（模拟 bloom）
-    float bloomLum = dot(diffuse.rgb, vec3(0.299, 0.587, 0.114));
-    diffuse.rgb *= 1.0 + smoothstep(0.55, 1.0, bloomLum) * 0.55;
-    diffuse.rgb = acesTonemap(diffuse.rgb);
-    diffuse.rgb = colorGrade(diffuse.rgb);
+#ifdef NEAR_WATER
+	// 光影: 水面蓝色调增强（更通透）
+	diffuse.rgb = mix(diffuse.rgb, diffuse.rgb * vec3(0.82, 0.90, 1.05), 0.35);
+#endif
 
-    gl_FragColor = diffuse;
+	// ============ 光影: 泛光 + 色调映射 + 电影级调色 ============
+	float bloomLum = dot(diffuse.rgb, vec3(0.299, 0.587, 0.114));
+	diffuse.rgb *= 1.0 + smoothstep(0.55, 1.0, bloomLum) * 0.55;
+	diffuse.rgb = acesTonemap(diffuse.rgb);
+	diffuse.rgb = colorGrade(diffuse.rgb);
+
+	gl_FragColor = diffuse;
 }

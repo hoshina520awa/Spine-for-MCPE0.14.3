@@ -1,14 +1,51 @@
-#version 100
+// __multiversion__
+// This signals the loading code to prepend either #version 100 or #version 300 es as apropriate.
+
+// To use centroid sampling we need to have version 300 es shaders, which requires changing:
+// attribute to in
+// varying to out when in vertex shaders or in when in fragment shaders
+// defining an out vec4 FragColor and replacing uses of gl_FragColor with FragColor
+// texture2D to texture
+#if __VERSION__ >= 300
+
+// version 300 code
+#define varying in
+#define texture2D texture
+out vec4 FragColor;
+#define gl_FragColor FragColor
+
+#ifdef MSAA_FRAMEBUFFER_ENABLED
+#define _centroid centroid
+#else
+#define _centroid
+#endif
+
+
+#ifndef COLOR_BASED
+	_centroid in vec2 uv;
+#endif
+
+#else
+
+// version 100 code
+#ifndef COLOR_BASED
+#if defined(TEXEL_AA) && defined(TEXEL_AA_FEATURE)
+	varying highp vec2 uv;
+#else
+	varying vec2 uv;
+#endif
+#endif
+
+#endif
+
+#include "shaders/util.h"
+
 uniform sampler2D TEXTURE_0;
 uniform sampler2D TEXTURE_1;
-uniform highp float TIME;  // 需要加上
 
 varying vec4 light;
 varying vec4 fogColor;
 
-#ifndef COLOR_BASED
-	varying vec2 uv;
-#endif
 #ifdef USE_OVERLAY
 	varying vec4 overlayColor;
 #endif
@@ -24,61 +61,9 @@ varying vec4 fogColor;
 	varying vec4 glintColor;
 #endif
 
-// ========== ⚡ 闪电特效 ==========
-float lightningFlash(float time) {
-    // 随机闪电爆发（每3-7秒一次）
-    float flash = fract(sin(floor(time * 0.3) * 124.53) * 437.2);
-    
-    // 闪电持续时间（0.2秒）
-    float flashTime = fract(time * 5.0);
-    float intensity = 0.0;
-    
-    if(flash > 0.95) {  // 5%概率触发
-        // 瞬间爆发，然后衰减
-        intensity = exp(-flashTime * 10.0) * 2.0;
-        
-        // 分支闪烁
-        float branch = sin(time * 100.0) * 0.3 + 0.7;
-        intensity *= branch;
-    }
-    
-    return intensity;
-}
-
-// ========== ⚡ 闪电颜色 ==========
-vec3 lightningColor(float intensity) {
-    // 核心：蓝白色
-    vec3 core = vec3(0.8, 0.9, 1.0);
-    
-    // 外层：淡蓝/紫
-    vec3 outer = vec3(0.5, 0.6, 1.0);
-    
-    // 混合
-    return mix(outer, core, intensity * 2.0);
-}
-
 vec4 glintBlend(vec4 dest, vec4 source) {
+	// glBlendFuncSeparate(GL_SRC_COLOR, GL_ONE, GL_ONE, GL_ZERO)
 	return vec4(source.rgb * source.rgb, source.a) + vec4(dest.rgb, 0.0);
-}
-
-// ========== 电影级色调映射 + 分级 ==========
-vec3 acesTonemap(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-
-vec3 colorGrade(vec3 c) {
-    float luma = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3(luma), c, 1.28);
-    c = (c - 0.5) * 1.14 + 0.5;
-    vec3 shadowTint = vec3(0.90, 0.98, 1.10);
-    vec3 highTint  = vec3(1.10, 1.01, 0.89);
-    c *= mix(shadowTint, highTint, smoothstep(0.15, 0.85, luma));
-    return clamp(c, 0.0, 1.0);
 }
 
 #ifdef USE_EMISSIVE
@@ -96,7 +81,11 @@ void main()
 	vec4 color = vec4(1.0);
 
 #ifndef COLOR_BASED
+#if !defined(TEXEL_AA) || !defined(TEXEL_AA_FEATURE)
 	color = texture2D( TEXTURE_0, uv );
+#else
+	color = texture2D_AA(TEXTURE_0, uv);
+#endif
 
 	#ifdef ALPHA_TEST
 		if(NEEDS_DISCARD(color))
@@ -114,48 +103,29 @@ void main()
 #endif
 
 #ifdef USE_OVERLAY
+	//use either the diffuse or the OVERLAY_COLOR
 	color.rgb = mix(color, overlayColor, overlayColor.a).rgb;
 #endif
 
 #ifdef USE_EMISSIVE
+	//make glowy stuff
 	color *= mix(vec4(1.0), light, color.a );
 #else
 	color *= light;
 #endif
 
-	// ===== ⚡ 闪电效果 =====
-	float flashIntensity = lightningFlash(TIME);
-	
-	if(flashIntensity > 0.01) {
-		vec3 flashColor = lightningColor(flashIntensity);
-		
-		// 闪电照亮实体
-		color.rgb = mix(color.rgb, flashColor, flashIntensity * 0.8);
-		
-		// 让闪电本身变亮
-		if(color.a > 0.5) {
-			color.rgb += flashColor * flashIntensity * 0.5;
-		}
-		
-		// 环境光瞬间变亮
-		color.rgb *= (1.0 + flashIntensity);
-	}
-
 	//apply fog
 	color.rgb = mix( color.rgb, fogColor.rgb, fogColor.a );
 
 #ifdef GLINT
+	// Applies color mask to glint texture instead and blends with original color
 	vec4 layer1 = texture2D(TEXTURE_1, fract(layer1UV)).rgbr * glintColor;
 	vec4 layer2 = texture2D(TEXTURE_1, fract(layer2UV)).rgbr * glintColor;
 	vec4 glint = (layer1 + layer2) * tileLightColor;
+
 	color = glintBlend(color, glint);
 #endif
 
-	// 泛光 + 最终电影级调色
-	float bloomLum = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-	color.rgb *= 1.0 + smoothstep(0.55, 1.0, bloomLum) * 0.55;
-	color.rgb = acesTonemap(color.rgb);
-	color.rgb = colorGrade(color.rgb);
-
+	//WARNING do not refactor this 
 	gl_FragColor = color;
 }

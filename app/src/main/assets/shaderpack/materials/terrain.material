@@ -2,26 +2,57 @@
     "terrain_opaque": {
         "vertexShader": "shaders/renderchunk.vertex",
         "fragmentShader": "shaders/renderchunk.fragment",
-        "defines": [ "LOW_PRECISION" ]
+
+        "defines": [ "LOW_PRECISION", "TEXEL_AA", "ATLAS_TEXTURE" ],
+
+        "samplerStates": [
+          {
+            "samplerIndex": 0,
+            "textureFilter" : "TexelAA"
+          },
+          {
+            "samplerIndex": 1,
+            "textureFilter": "Bilinear"
+          }
+        ]
     },
 
     "terrain_opaque_seasons:terrain_opaque": {
-        "defines": [ "SEASONS" ]
+      "defines": [ "SEASONS" ],
+      "samplerStates": [
+        {
+          "samplerIndex": 0,
+          "textureFilter" : "TexelAA"
+        },
+        {
+          "samplerIndex": 1,
+          "textureFilter": "Bilinear"
+        },
+        {
+          "samplerIndex": 2,
+          "textureFilter": "Point"
+        }
+      ]
+
     },
 
     "terrain_blend:terrain_opaque": {
         "defines": [ "BLEND" ],
         "states": [
-            "Blending"
+          "Blending",
+          "DisableAlphaWrite"
         ]
     },
 
     "terrain_water:terrain_blend": {
         "defines": [ "NEAR_WATER" ],
+
         "states": [
           "PolygonOffset",
           "Blending"
         ],
+
+        // Fix z-fighting by offsetting water polygons by epsilon
         "polygonOffsetLevel": 0.1
     },
 
@@ -42,8 +73,23 @@
     },
 
     "terrain_alpha_seasons:terrain_opaque": {
-        "defines": [ "ALPHA_TEST", "SEASONS" ],
-        "states": [ "DisableCulling" ]
+      "defines": [ "ALPHA_TEST", "SEASONS" ],
+      "states": [ "DisableCulling" ],
+      "samplerStates": [
+        {
+          "samplerIndex": 0,
+          "textureFilter" : "TexelAA"
+        },
+        {
+          "samplerIndex": 1,
+          "textureFilter": "Bilinear"
+        },
+        {
+          "samplerIndex": 2,
+          "textureFilter": "Point"
+        }
+      ]
+
     },
 
     "terrain_alpha:terrain_alpha_single_side": {
@@ -114,23 +160,5 @@
 
 	"terrain_seasons_fading_in_alpha:terrain_seasons_far_alpha": {
 		"defines" : ["ALLOW_FADE"]
-	},
-
-    "glass:terrain_alpha_fog": {
-        "fragmentShader": "shaders/glass",
-        "vertexShader": "shaders/renderchunk.vertex",
-        "defines": [
-            "ALPHA_TEST",
-            "FOG"
-        ],
-        "states": [
-            "DisableCulling"
-        ]
-    },
-
-    "terrain_opaque_fog_volumetric:terrain_opaque": {
-        "fragmentShader": "shaders/volumetric_light",
-        "vertexShader": "shaders/renderchunk.vertex",
-        "defines": [ "FOG" ]
-    }
+	}
 }
