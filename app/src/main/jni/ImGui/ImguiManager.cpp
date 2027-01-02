@@ -28,6 +28,7 @@
 #include "ModMenu.h"
 #include "MusicPlayer.h"
 #include "Esp.h"
+#include "F3.h"
 #include "im_anim.h"
 #include <string>
 #include <vector>
@@ -352,6 +353,9 @@ static void DrawOtherPanel() {
     kdChanged |= ImGui::SliderFloat("不高亮B", &kd_loB, 0.0f, 1.0f, "%.2f");
     kdChanged |= ImGui::SliderFloat("透明度", &kd_alpha, 0.05f, 1.0f, "%.2f");
     if (kdChanged) KeyDisplaySaveConfig();
+    ImGui::Separator();
+
+    ImGui::Checkbox("F3 调试面板", &F3GetVisible());
     ImGui::Separator();
 
     static char text[32] = "Text";
@@ -815,6 +819,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
 
         MusicDrawPlayer(ImGui::GetIO().DeltaTime);  // 音乐小窗
         EspDraw(ImGui::GetIO().DeltaTime);  // ESP + 准心
+        F3Draw();  // F3 调试面板
         DrawKeyDisplay();  // 按键显示
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
