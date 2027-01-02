@@ -139,6 +139,12 @@ void F3Draw() {
         typeId = local->getTypeId();
     }
 
+    Vec3 camPos(0, 0, 0);
+    if (camEnt) {
+        camPos = camEnt->getPos();
+        camPos.y += g_eyeHeight;
+    }
+
     Minecraft* server = mc->getServer();
     Level* level = server ? server->getLevel() : nullptr;
     int gameTime = level ? level->getTime() : 0;
