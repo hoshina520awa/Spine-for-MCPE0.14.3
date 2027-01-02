@@ -7,17 +7,12 @@
 #include "mcpe/Player.h"
 #include "mcpe/LocalPlayer.h"
 #include "mcpe/HitResult.h"
+#include "Esp.h"
 #include "mcpe/Vec.h"
 #include <cstdio>
 #include <cstring>
 #include <cmath>
 #include "imgui.h"
-
-// 从 Esp.cpp 借用投影（声明一下）
-extern float g_espFov;
-extern float g_eyeHeight;
-struct Vec3;
-static bool f3WorldToScreen(const Vec3& camPos, const Vec3& view, float fovY, float sx, float sy, const Vec3& wp, float& outX, float& outY);
 
 
 extern int imgui_Width;

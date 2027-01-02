@@ -31,8 +31,8 @@ static bool g_espBox = true;        // 画框
 static bool g_espName = true;       // 画名字
 static float g_attackRange = 4.5f;  // 攻击距离
 static float g_nearRange = 6.0f;    // 靠近显示面板的距离
-static float g_espFov = 60.0f;      // 视野角（可调）
-static float g_eyeHeight = 1.62f;   // 眼睛高度（可调）
+float g_espFov = 60.0f;      // 视野角（可调）
+float g_eyeHeight = 1.62f;   // 眼睛高度（可调）
 static bool g_tracer = true;                          // 连线到脚下
 static float g_tracerR = 0.3f, g_tracerG = 1.0f, g_tracerB = 0.3f;
 static bool g_tracerRainbow = false;                    // 炫彩
