@@ -31,6 +31,7 @@
 #include "F3.h"
 #include "PotionHud.h"
 #include "ShaderHook.h"
+#include "TellyBridge.h"
 #include "im_anim.h"
 #include <string>
 #include <vector>
@@ -145,6 +146,11 @@ static void hook_moveTick(void* self, void* player) {
     g_sneaking = (*(unsigned char*)((char*)self + 0x4e) != 0);
     g_jumping = (*(unsigned char*)((char*)self + 0x43) != 0);
     if (o_moveTick) o_moveTick(self, player);
+    // Telly 搭桥：覆盖最终移动
+    if (TellyBridgeGetEnabled()) {
+        *(float*)((char*)self + 0x60) = TellyBridgeGetForward();  // moveForward
+        *(float*)((char*)self + 0x5c) = TellyBridgeGetStrafe();   // moveStrafe
+    }
 }
 typedef void (*UpdateMoveVectorFn)(void* self, float x, float y);
 static UpdateMoveVectorFn o_updateMoveVector = nullptr;
@@ -365,6 +371,7 @@ static void DrawOtherPanel() {
             ShaderSaveConfig();
         }
     }
+    ImGui::Checkbox("自动搭桥 (Telly)", &TellyBridgeGetEnabled());
     ImGui::Separator();
 
     static char text[32] = "Text";
@@ -830,6 +837,7 @@ static EGLBoolean f_eglSwapBuffers(EGLDisplay display, EGLSurface surface)
         EspDraw(ImGui::GetIO().DeltaTime);  // ESP + 准心
         F3Draw();  // F3 调试面板
         PotionHudDraw();  // 药水效果 HUD
+        TellyBridgeTick();  // Telly 搭桥
         DrawKeyDisplay();  // 按键显示
 
         applyRenderScale(imgui_Width, imgui_Height);  // 把左下角缩放区拉伸到全屏
