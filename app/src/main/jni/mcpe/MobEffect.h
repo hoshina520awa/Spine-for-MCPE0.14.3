@@ -5,7 +5,12 @@ class MobEffect {
 public:
     static MobEffect** mobEffects;
     int getId() const;
+    int getColor() const;        // _ZNK9MobEffect8getColorEv = *(int*)(this+8)
+    bool hasIcon() const;
+    static std::string formatDuration(const MobEffectInstance*);
 };
+
+class Mob;
 
 class MobEffectInstance {
 public:
@@ -17,5 +22,10 @@ public:
     bool something; // 15
     MobEffectInstance(int potionId, int duration, int amplifier, bool isAmbient, bool alwaysTrue);
 
+    int getId() const;              // _ZNK17MobEffectInstance5getIdEv
+    int getDuration() const;        // _ZNK17MobEffectInstance11getDurationEv
+    int getAmplifier() const;       // _ZNK17MobEffectInstance12getAmplifierEv
+    bool isEffectVisible() const;   // _ZNK17MobEffectInstance15isEffectVisibleEv
+    std::string getDisplayName() const;  // _ZNK17MobEffectInstance14getDisplayNameEv
 };
 

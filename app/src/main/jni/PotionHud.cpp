@@ -6,6 +6,7 @@
 #include "mcpe/MobEffect.h"
 #include <cstdio>
 #include <vector>
+#include <string>
 #include "imgui.h"
 
 extern int imgui_Width;
@@ -14,52 +15,48 @@ extern int imgui_Height;
 static bool g_potionVisible = true;
 bool& PotionHudGetVisible() { return g_potionVisible; }
 
-struct EffectInfo {
-    int id;
-    const char* name;
-    float r, g, b;
-};
-
-static EffectInfo getEffectInfo(int id) {
+static const char* effectName(int id) {
     switch (id) {
-        case 1:  return {1, "速度", 0.3f, 0.8f, 1.0f};
-        case 2:  return {2, "缓慢", 0.5f, 0.6f, 0.7f};
-        case 3:  return {3, "急迫", 0.9f, 0.8f, 0.2f};
-        case 4:  return {4, "挖掘疲劳", 0.5f, 0.5f, 0.4f};
-        case 5:  return {5, "力量", 1.0f, 0.3f, 0.2f};
-        case 6:  return {6, "瞬间治疗", 1.0f, 0.4f, 0.6f};
-        case 7:  return {7, "瞬间伤害", 0.6f, 0.1f, 0.1f};
-        case 8:  return {8, "跳跃提升", 0.4f, 0.9f, 0.4f};
-        case 9:  return {9, "反胃", 0.6f, 0.3f, 0.7f};
-        case 10: return {10, "再生", 1.0f, 0.5f, 0.7f};
-        case 11: return {11, "抗性提升", 0.6f, 0.4f, 0.2f};
-        case 12: return {12, "抗火", 1.0f, 0.6f, 0.1f};
-        case 13: return {13, "水下呼吸", 0.3f, 0.6f, 0.9f};
-        case 14: return {14, "隐身", 0.8f, 0.8f, 0.9f};
-        case 15: return {15, "失明", 0.1f, 0.1f, 0.1f};
-        case 16: return {16, "夜视", 0.2f, 0.3f, 0.6f};
-        case 17: return {17, "饥饿", 0.6f, 0.4f, 0.2f};
-        case 18: return {18, "虚弱", 0.5f, 0.5f, 0.5f};
-        case 19: return {19, "中毒", 0.3f, 0.7f, 0.2f};
-        case 20: return {20, "凋零", 0.2f, 0.2f, 0.2f};
-        case 21: return {21, "生命提升", 1.0f, 0.4f, 0.3f};
-        case 22: return {22, "伤害吸收", 0.9f, 0.8f, 0.2f};
-        case 23: return {23, "饱和", 0.8f, 0.6f, 0.4f};
-        default: return {id, "效果", 0.7f, 0.7f, 0.7f};
+        case 1: return "Speed";
+        case 2: return "Slowness";
+        case 3: return "Haste";
+        case 4: return "Mining Fatigue";
+        case 5: return "Strength";
+        case 6: return "Instant Health";
+        case 7: return "Instant Damage";
+        case 8: return "Jump Boost";
+        case 9: return "Nausea";
+        case 10: return "Regeneration";
+        case 11: return "Resistance";
+        case 12: return "Fire Resistance";
+        case 13: return "Water Breathing";
+        case 14: return "Invisibility";
+        case 15: return "Blindness";
+        case 16: return "Night Vision";
+        case 17: return "Hunger";
+        case 18: return "Weakness";
+        case 19: return "Poison";
+        case 20: return "Wither";
+        case 21: return "Health Boost";
+        case 22: return "Absorption";
+        case 23: return "Saturation";
+        default: return "Unknown";
     }
 }
 
 static const char* roman(int level) {
-    switch (level) {
-        case 1: return "";
-        case 2: return "II";
-        case 3: return "III";
-        case 4: return "IV";
-        case 5: return "V";
-        case 6: return "VI";
-        case 7: return "VII";
-        default: return "";
-    }
+    static const char* r[] = {"", "II", "III", "IV", "V", "VI", "VII"};
+    if (level >= 2 && level <= 7) return r[level - 1];
+    return "";
+}
+
+static ImVec4 colorFromInt(int c) {
+    float a = ((c >> 24) & 0xFF) / 255.0f;
+    float r = ((c >> 16) & 0xFF) / 255.0f;
+    float g = ((c >> 8) & 0xFF) / 255.0f;
+    float b = (c & 0xFF) / 255.0f;
+    if (a <= 0.0f) a = 1.0f;
+    return ImVec4(r, g, b, a);
 }
 
 void PotionHudDraw() {
@@ -72,41 +69,70 @@ void PotionHudDraw() {
     float sx = (float)imgui_Width, sy = (float)imgui_Height;
     if (sx <= 0 || sy <= 0) return;
 
-    // 读取活跃效果
     std::vector<MobEffectInstance>& effects = local->getAllEffects();
-    int count = (int)effects.size();
-    if (count <= 0) return;
 
-    // 左边缘中央，垂直堆叠
-    float x = 4.0f;
-    float slotH = 26.0f;
-    float totalH = (float)count * slotH;
+    // 过滤出真实有效效果（potionId>0 && duration>0）
+    struct DispEffect {
+        int id;
+        int duration;
+        int amplifier;
+        int color;
+    };
+    DispEffect disp[32];
+    int n = 0;
+
+    for (size_t i = 0; i < effects.size() && n < 32; i++) {
+        MobEffectInstance& e = effects[i];
+        int id = e.potionId;
+        int dur = e.duration;
+        if (id <= 0 || dur <= 0) continue;
+        int color = 0;
+        if (MobEffect::mobEffects && id < 32 && MobEffect::mobEffects[id]) {
+            color = MobEffect::mobEffects[id]->getColor();
+        }
+        disp[n].id = id;
+        disp[n].duration = dur;
+        disp[n].amplifier = e.amplifier;
+        disp[n].color = color;
+        n++;
+    }
+    if (n <= 0) return;
+
+    // 原版 HUD: 左边缘中央, 25x25 图标方块, 向下堆叠
+    float iconSize = 25.0f;
+    float gap = 2.0f;
+    float totalH = (float)n * (iconSize + gap) - gap;
     float y0 = (sy - totalH) * 0.5f;
+    float x = 3.0f;
 
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    for (int i = 0; i < count; i++) {
-        MobEffectInstance& e = effects[i];
-        EffectInfo info = getEffectInfo(e.potionId);
-        int lvl = e.amplifier + 1;
+    for (int i = 0; i < n; i++) {
+        float ty = y0 + (float)i * (iconSize + gap);
+        ImVec4 col = colorFromInt(disp[i].color);
+        if (disp[i].color == 0) col = ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
 
-        char txt[64];
-        if (e.duration < 0 || e.duration > 1000000) {
-            snprintf(txt, sizeof(txt), "%s%s", info.name, roman(lvl));
-        } else {
-            int sec = e.duration / 20;
-            snprintf(txt, sizeof(txt), "%s%s  %d:%02d", info.name, roman(lvl), sec / 60, sec % 60);
-        }
+        // 深色边框背景
+        dl->AddRectFilled(ImVec2(x, ty), ImVec2(x + iconSize, ty + iconSize),
+            ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.45f)), 3.0f);
+        // 效果颜色填充
+        dl->AddRectFilled(ImVec2(x + 1.0f, ty + 1.0f), ImVec2(x + iconSize - 1.0f, ty + iconSize - 1.0f),
+            ImGui::GetColorU32(ImVec4(col.x * 0.7f, col.y * 0.7f, col.z * 0.7f, 0.9f)), 2.0f);
 
-        float ty = y0 + (float)i * slotH;
-        // 半透明背景条
-        dl->AddRectFilled(ImVec2(x - 1.0f, ty - 1.0f), ImVec2(x + 118.0f, ty + 23.0f),
-            ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.55f)), 4.0f);
-        // 图标色块
-        ImU32 c = ImGui::GetColorU32(ImVec4(info.r, info.g, info.b, 1.0f));
-        dl->AddRectFilled(ImVec2(x + 2.0f, ty + 5.0f), ImVec2(x + 15.0f, ty + 18.0f), c, 3.0f);
-        dl->AddRect(ImVec2(x + 2.0f, ty + 5.0f), ImVec2(x + 15.0f, ty + 18.0f),
-            ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.6f)), 3.0f, 0, 1.0f);
-        // 文字
-        dl->AddText(ImVec2(x + 19.0f, ty + 4.0f), ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)), txt);
+        // 时间
+        int sec = disp[i].duration / 20;
+        char timeBuf[16];
+        if (sec >= 3600) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", sec / 3600, (sec % 3600) / 60);
+        else snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", sec / 60, sec % 60);
+
+        // 效果名+等级
+        const char* name = effectName(disp[i].id);
+        const char* rm = roman(disp[i].amplifier + 1);
+        char nameBuf[64];
+        snprintf(nameBuf, sizeof(nameBuf), "%s %s", name, rm);
+
+        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 1.0f),
+            ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)), nameBuf);
+        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 14.0f),
+            ImGui::GetColorU32(ImVec4(0.7f, 0.7f, 0.7f, 1.0f)), timeBuf);
     }
 }
