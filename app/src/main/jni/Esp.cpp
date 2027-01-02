@@ -31,6 +31,8 @@ static bool g_espBox = true;        // 画框
 static bool g_espName = true;       // 画名字
 static float g_attackRange = 4.5f;  // 攻击距离
 static float g_nearRange = 6.0f;    // 靠近显示面板的距离
+static float g_espFov = 60.0f;      // 视野角（可调）
+static float g_eyeHeight = 1.62f;   // 眼睛高度（可调）
 
 static const char* kEspCfg = "/storage/emulated/0/games/com.mojang/esp_config.txt";
 static void espLoadCfg() {
@@ -45,14 +47,17 @@ static void espLoadCfg() {
         else if (strncmp(line, "box=", 4) == 0) g_espBox = (atoi(line + 4) != 0);
         else if (strncmp(line, "name=", 5) == 0) g_espName = (atoi(line + 5) != 0);
         else if (strncmp(line, "arange=", 7) == 0) g_attackRange = (float)atof(line + 7);
+        else if (strncmp(line, "fov=", 4) == 0) g_espFov = (float)atof(line + 4);
+        else if (strncmp(line, "eye=", 4) == 0) g_eyeHeight = (float)atof(line + 4);
     }
     fclose(f);
 }
 static void espSaveCfg() {
     FILE* f = fopen(kEspCfg, "w");
     if (!f) return;
-    fprintf(f, "esp=%d\ncross=%d\nrange=%f\nbox=%d\nname=%d\narange=%f\n",
-        g_espOn ? 1 : 0, g_crosshairOn ? 1 : 0, g_espRange, g_espBox ? 1 : 0, g_espName ? 1 : 0, g_attackRange);
+    fprintf(f, "esp=%d\ncross=%d\nrange=%f\nbox=%d\nname=%d\narange=%f\nfov=%f\neye=%f\n",
+        g_espOn ? 1 : 0, g_crosshairOn ? 1 : 0, g_espRange, g_espBox ? 1 : 0, g_espName ? 1 : 0,
+        g_attackRange, g_espFov, g_eyeHeight);
     fclose(f);
 }
 
@@ -144,7 +149,7 @@ void EspDraw(float dt) {
     Entity* camEnt = mc->getCameraEntity();
     if (!camEnt) camEnt = (Entity*)local;
     Vec3 camPos = camEnt->getPos();
-    camPos.y += 1.62f;  // 眼睛高度
+    camPos.y += g_eyeHeight;  // 眼睛高度
     float rawYaw = camEnt->yaw, rawPitch = camEnt->pitch;
     float yaw = rawYaw * 3.14159265f / 180.0f;     // 可能存的是角度，转弧度
     float pitch = rawPitch * 3.14159265f / 180.0f;
@@ -154,7 +159,7 @@ void EspDraw(float dt) {
         s_lastLog = ImGui::GetTime();
         AddLog("[ESP] yaw=%.2f pitch=%.2f camPos=(%.1f,%.1f,%.1f)", rawYaw, rawPitch, camPos.x, camPos.y, camPos.z);
     }
-    float fovY = 60.0f * 3.14159265f / 180.0f;
+    float fovY = g_espFov * 3.14159265f / 180.0f;
 
     std::vector<Entity*> players;
     collectPlayers(players, (Entity*)local);
@@ -194,12 +199,12 @@ void EspDraw(float dt) {
             ImVec2 t1 = ImGui::CalcTextSize(l1);
             ImVec2 t2 = ImGui::CalcTextSize(l2);
             float pw2 = (t1.x > t2.x ? t1.x : t2.x) + 14.0f;
-            ImVec2 pmin(hx - pw2 * 0.5f, hy - 42.0f);
-            ImVec2 pmax(hx + pw2 * 0.5f, hy - 4.0f);
-            dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.75f)), 5.0f);
-            dl->AddRect(pmin, pmax, col, 5.0f, 0, 1.5f);
-            dl->AddText(ImVec2(pmin.x + 7, pmin.y + 3), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), l1);
-            dl->AddText(ImVec2(pmin.x + 7, pmin.y + 21), ImGui::GetColorU32(ImVec4(0.7f, 0.95f, 1, 1)), l2);
+            ImVec2 pmin(hx - pw2 * 0.5f, hy - 58.0f);
+            ImVec2 pmax(hx + pw2 * 0.5f, hy - 6.0f);
+            dl->AddRectFilled(pmin, pmax, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.8f)), 6.0f);
+            dl->AddRect(pmin, pmax, col, 6.0f, 0, 2.0f);
+            dl->AddText(ImVec2(pmin.x + 10, pmin.y + 6), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), l1);
+            dl->AddText(ImVec2(pmin.x + 10, pmin.y + 28), ImGui::GetColorU32(ImVec4(0.7f, 0.95f, 1, 1)), l2);
         }
         if (g_espName) {
             std::string nameStr;
@@ -224,5 +229,7 @@ void EspDrawPanel() {
     changed |= ImGui::Checkbox("画名字", &g_espName);
     changed |= ImGui::SliderFloat("ESP 距离", &g_espRange, 10.0f, 400.0f, "%.0f");
     changed |= ImGui::SliderFloat("攻击距离", &g_attackRange, 2.0f, 8.0f, "%.1f");
+    changed |= ImGui::SliderFloat("ESP视野角", &g_espFov, 30.0f, 110.0f, "%.0f");
+    changed |= ImGui::SliderFloat("眼睛高度", &g_eyeHeight, 1.0f, 2.2f, "%.2f");
     if (changed) espSaveCfg();
 }
