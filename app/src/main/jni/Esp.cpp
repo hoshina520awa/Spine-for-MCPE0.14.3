@@ -49,6 +49,10 @@ static void espLoadCfg() {
         else if (strncmp(line, "arange=", 7) == 0) g_attackRange = (float)atof(line + 7);
         else if (strncmp(line, "fov=", 4) == 0) g_espFov = (float)atof(line + 4);
         else if (strncmp(line, "eye=", 4) == 0) g_eyeHeight = (float)atof(line + 4);
+        else if (strncmp(line, "aim=", 4) == 0) g_aimAssist = (atoi(line + 4) != 0);
+        else if (strncmp(line, "aimstr=", 7) == 0) g_aimStrength = (float)atof(line + 7);
+        else if (strncmp(line, "aimang=", 7) == 0) g_aimAngle = (float)atof(line + 7);
+        else if (strncmp(line, "aimrange=", 9) == 0) g_aimRange = (float)atof(line + 9);
     }
     fclose(f);
 }
@@ -58,6 +62,8 @@ static void espSaveCfg() {
     fprintf(f, "esp=%d\ncross=%d\nrange=%f\nbox=%d\nname=%d\narange=%f\nfov=%f\neye=%f\n",
         g_espOn ? 1 : 0, g_crosshairOn ? 1 : 0, g_espRange, g_espBox ? 1 : 0, g_espName ? 1 : 0,
         g_attackRange, g_espFov, g_eyeHeight);
+    fprintf(f, "aim=%d\naimstr=%f\naimang=%f\naimrange=%f\n",
+        g_aimAssist ? 1 : 0, g_aimStrength, g_aimAngle, g_aimRange);
     fclose(f);
 }
 
@@ -106,6 +112,59 @@ static void collectPlayers(std::vector<Entity*>& out, Entity* local) {
     }
 }
 
+// ============ 辅瞄（幅度小，世界坐标计算，不依赖屏幕投影）============
+static bool g_aimAssist = true;
+static float g_aimStrength = 0.12f;   // 幅度（小）
+static float g_aimAngle = 14.0f;      // 触发角度（度）
+static float g_aimRange = 20.0f;      // 触发距离
+
+static float wrapDeg(float a) {
+    a = fmodf(a, 360.0f);
+    if (a > 180.0f) a -= 360.0f;
+    if (a < -180.0f) a += 360.0f;
+    return a;
+}
+
+static void aimAssist() {
+    if (!g_aimAssist) return;
+    MinecraftClient* mc = MinecraftClient::getInstance();
+    if (!mc) return;
+    LocalPlayer* local = mc->getLocalPlayer();
+    if (!local) return;
+    Vec3 ppos = local->getPos();
+    ppos.y += 1.62f;
+    float pyaw = local->yaw, ppitch = local->pitch;  // 度
+
+    std::vector<Entity*> players;
+    collectPlayers(players, (Entity*)local);
+    float bestAng = g_aimAngle;
+    float bestDyaw = 0.0f, bestDpitch = 0.0f;
+    bool found = false;
+    for (size_t i = 0; i < players.size(); i++) {
+        Entity* e = players[i];
+        Vec3 ep = e->getPos();
+        ep.y += 1.0f;
+        Vec3 dir = ep - ppos;
+        float dist = dir.length();
+        if (dist > g_aimRange) continue;
+        float tyaw = atan2f(-dir.x, dir.z) * 180.0f / 3.14159265f;
+        float tpitch = -atan2f(dir.y, sqrtf(dir.x * dir.x + dir.z * dir.z)) * 180.0f / 3.14159265f;
+        float dyaw = wrapDeg(tyaw - pyaw);
+        float dpitch = tpitch - ppitch;
+        float ang = sqrtf(dyaw * dyaw + dpitch * dpitch);
+        if (ang < bestAng) {
+            bestAng = ang;
+            bestDyaw = dyaw;
+            bestDpitch = dpitch;
+            found = true;
+        }
+    }
+    if (found) {
+        local->yaw += bestDyaw * g_aimStrength;
+        local->pitch += bestDpitch * g_aimStrength;
+    }
+}
+
 // ============ 每帧绘制 ============
 void EspDraw(float dt) {
     (void)dt;
@@ -117,6 +176,8 @@ void EspDraw(float dt) {
     if (!level) return;
     LocalPlayer* local = mc->getLocalPlayer();
     if (!local) return;
+
+    aimAssist();  // 辅瞄
 
     float sx = (float)imgui_Width, sy = (float)imgui_Height;
     if (sx <= 0 || sy <= 0) return;
@@ -153,7 +214,7 @@ void EspDraw(float dt) {
     float rawYaw = camEnt->yaw, rawPitch = camEnt->pitch;
     float yaw = rawYaw * 3.14159265f / 180.0f;     // 可能存的是角度，转弧度
     float pitch = rawPitch * 3.14159265f / 180.0f;
-    Vec3 view(-sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
+    Vec3 view(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
     static double s_lastLog = -10.0;
     if (ImGui::GetTime() - s_lastLog > 2.0) {
         s_lastLog = ImGui::GetTime();
@@ -235,5 +296,10 @@ void EspDrawPanel() {
     changed |= ImGui::SliderFloat("攻击距离", &g_attackRange, 2.0f, 8.0f, "%.1f");
     changed |= ImGui::SliderFloat("ESP视野角", &g_espFov, 30.0f, 110.0f, "%.0f");
     changed |= ImGui::SliderFloat("眼睛高度", &g_eyeHeight, 1.0f, 2.2f, "%.2f");
+    ImGui::Separator();
+    changed |= ImGui::Checkbox("辅瞄", &g_aimAssist);
+    changed |= ImGui::SliderFloat("辅瞄幅度", &g_aimStrength, 0.02f, 0.4f, "%.2f");
+    changed |= ImGui::SliderFloat("辅瞄角度", &g_aimAngle, 3.0f, 30.0f, "%.0f");
+    changed |= ImGui::SliderFloat("辅瞄距离", &g_aimRange, 5.0f, 40.0f, "%.0f");
     if (changed) espSaveCfg();
 }
