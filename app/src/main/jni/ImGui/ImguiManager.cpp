@@ -31,7 +31,6 @@
 #include "F3.h"
 #include "PotionHud.h"
 #include "ShaderHook.h"
-#include "TellyBridge.h"
 #include "im_anim.h"
 #include <string>
 #include <vector>
@@ -146,19 +145,12 @@ static void hook_moveTick(void* self, void* player) {
     g_sneaking = (*(unsigned char*)((char*)self + 0x4e) != 0);
     g_jumping = (*(unsigned char*)((char*)self + 0x43) != 0);
     if (o_moveTick) o_moveTick(self, player);
-    // Telly 搭桥：转头 + 放方块 + 计算下一步移动
-    TellyBridgeOnTick((LocalPlayer*)player);
 }
 typedef void (*UpdateMoveVectorFn)(void* self, float x, float y);
 static UpdateMoveVectorFn o_updateMoveVector = nullptr;
 static void hook_updateMoveVector(void* self, float x, float y) {
     g_moveX = x;
     g_moveY = y;
-    // Telly 搭桥：覆盖移动输入（x=strafe, y=forward）
-    if (TellyBridgeGetEnabled()) {
-        x = TellyBridgeGetStrafe();
-        y = TellyBridgeGetForward();
-    }
     if (o_updateMoveVector) o_updateMoveVector(self, x, y);
 }
 typedef void (*SwingFn)(void* self);
@@ -367,13 +359,23 @@ static void DrawOtherPanel() {
 
     ImGui::Checkbox("F3 调试面板", &F3GetVisible());
     ImGui::Checkbox("药水效果 HUD", &PotionHudGetVisible());
+    if (PotionHudGetVisible()) {
+        ImGui::Indent();
+        ImGui::Checkbox("面板炫彩", &PotionHudGetRainbow());
+        ImGui::SliderFloat("面板透明度", &PotionHudGetOpacity(), 0.1f, 1.0f, "%.2f");
+        if (!PotionHudGetRainbow()) {
+            ImGui::SliderFloat("面板R", &PotionHudGetColorR(), 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("面板G", &PotionHudGetColorG(), 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("面板B", &PotionHudGetColorB(), 0.0f, 1.0f, "%.2f");
+        }
+        ImGui::Unindent();
+    }
     {
         bool& se = ShaderGetEnabled();
         if (ImGui::Checkbox("光影 (MCPESHADER)", &se)) {
             ShaderSaveConfig();
         }
     }
-    ImGui::Checkbox("自动搭桥 (Telly)", &TellyBridgeGetEnabled());
     ImGui::Separator();
 
     static char text[32] = "Text";

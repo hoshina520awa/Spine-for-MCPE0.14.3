@@ -46,7 +46,6 @@ LOCAL_SRC_FILES := main.cpp \
     F3.cpp \
     PotionHud.cpp \
     ShaderHook.cpp \
-    TellyBridge.cpp \
     stb_impl.cpp \
     Hook/VtableHook.cpp \
     Substrate/hde64.c \

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <vector>
 #include <string>
+#include <cmath>
 #include "imgui.h"
 
 extern int imgui_Width;
@@ -14,6 +15,17 @@ extern int imgui_Height;
 
 static bool g_potionVisible = true;
 bool& PotionHudGetVisible() { return g_potionVisible; }
+
+static bool g_rainbow = false;
+bool& PotionHudGetRainbow() { return g_rainbow; }
+
+static float g_opacity = 0.55f;
+float& PotionHudGetOpacity() { return g_opacity; }
+
+static float g_r = 0.12f, g_g = 0.14f, g_b = 0.20f;
+float& PotionHudGetColorR() { return g_r; }
+float& PotionHudGetColorG() { return g_g; }
+float& PotionHudGetColorB() { return g_b; }
 
 static const char* effectName(int id) {
     switch (id) {
@@ -80,7 +92,6 @@ void PotionHudDraw() {
 
     std::vector<MobEffectInstance>& effects = local->getAllEffects();
 
-    // 过滤出真实有效效果（potionId>0 && duration>0）
     struct DispEffect {
         int id;
         int duration;
@@ -108,47 +119,58 @@ void PotionHudDraw() {
     }
     if (n <= 0) return;
 
-    // 原版 HUD: 左边缘中央, 25x25 图标方块, 向下堆叠
-    float iconSize = 28.0f;
-    float gap = 8.0f;  // 间隔大一点
-    float totalH = (float)n * (iconSize + gap) - gap;
+    // 每个效果一个面板，左边缘中央，向下堆叠
+    float panelW = 168.0f;
+    float panelH = 46.0f;
+    float gap = 6.0f;
+    float totalH = (float)n * (panelH + gap) - gap;
     float y0 = (sy - totalH) * 0.5f;
-    float x = 3.0f;
+    float x = 4.0f;
 
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     for (int i = 0; i < n; i++) {
-        float ty = y0 + (float)i * (iconSize + gap);
+        float ty = y0 + (float)i * (panelH + gap);
+
+        // 面板颜色：炫彩或固定色
+        float pr, pg, pb;
+        if (g_rainbow) {
+            float hue = fmodf((float)ImGui::GetTime() * 0.25f + (float)i * 0.18f, 1.0f);
+            ImGui::ColorConvertHSVtoRGB(hue, 0.65f, 0.55f, pr, pg, pb);
+        } else {
+            pr = g_r; pg = g_g; pb = g_b;
+        }
+
+        // 面板背景（透明度可调）
+        ImU32 bg = ImGui::GetColorU32(ImVec4(pr, pg, pb, g_opacity));
+        dl->AddRectFilled(ImVec2(x, ty), ImVec2(x + panelW, ty + panelH), bg, 6.0f);
+        // 边框
+        dl->AddRect(ImVec2(x, ty), ImVec2(x + panelW, ty + panelH),
+            ImGui::GetColorU32(ImVec4(pr * 1.6f, pg * 1.6f, pb * 1.6f, 0.7f)), 6.0f, 0, 1.0f);
+
+        // 效果图标（游戏原色）
         ImVec4 col = colorFromInt(disp[i].color);
         if (disp[i].color == 0) col = ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
+        float iconSize = 28.0f;
+        dl->AddRectFilled(ImVec2(x + 7.0f, ty + 9.0f), ImVec2(x + 7.0f + iconSize, ty + 9.0f + iconSize),
+            ImGui::GetColorU32(ImVec4(col.x * 0.75f, col.y * 0.75f, col.z * 0.75f, 0.95f)), 4.0f);
+        dl->AddRect(ImVec2(x + 7.0f, ty + 9.0f), ImVec2(x + 7.0f + iconSize, ty + 9.0f + iconSize),
+            ImGui::GetColorU32(ImVec4(0, 0, 0, 0.5f)), 4.0f, 0, 1.0f);
 
-        // 深色边框背景
-        dl->AddRectFilled(ImVec2(x, ty), ImVec2(x + iconSize, ty + iconSize),
-            ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.45f)), 3.0f);
-        // 效果颜色填充
-        dl->AddRectFilled(ImVec2(x + 1.0f, ty + 1.0f), ImVec2(x + iconSize - 1.0f, ty + iconSize - 1.0f),
-            ImGui::GetColorU32(ImVec4(col.x * 0.7f, col.y * 0.7f, col.z * 0.7f, 0.9f)), 2.0f);
-
-        // 时间
-        int sec = disp[i].duration / 20;
-        char timeBuf[16];
-        if (sec >= 3600) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", sec / 3600, (sec % 3600) / 60);
-        else snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", sec / 60, sec % 60);
-
-        // 效果名+等级
+        // 效果名 + 等级
         const char* name = effectName(disp[i].id);
         const char* rm = roman(disp[i].amplifier + 1);
         char nameBuf[64];
         snprintf(nameBuf, sizeof(nameBuf), "%s %s", name, rm);
 
-        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 2.0f),
-            ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)), nameBuf);
-        dl->AddText(ImVec2(x + iconSize + 4.0f, ty + 18.0f),
-            ImGui::GetColorU32(ImVec4(0.7f, 0.7f, 0.7f, 1.0f)), timeBuf);
-        // 效果之间加横线（最后一个不加）
-        if (i < n - 1) {
-            float ly = ty + iconSize + gap * 0.5f;
-            dl->AddLine(ImVec2(x, ly), ImVec2(x + iconSize + 80.0f, ly),
-                ImGui::GetColorU32(ImVec4(0.5f, 0.5f, 0.5f, 0.4f)), 1.0f);
-        }
+        // 剩余时间
+        int sec = disp[i].duration / 20;
+        char timeBuf[16];
+        if (sec >= 3600) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", sec / 3600, (sec % 3600) / 60);
+        else snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", sec / 60, sec % 60);
+
+        // 名字（上）+ 时间（下），分开一点
+        float tx = x + 7.0f + iconSize + 8.0f;
+        dl->AddText(ImVec2(tx, ty + 6.0f), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), nameBuf);
+        dl->AddText(ImVec2(tx, ty + 26.0f), ImGui::GetColorU32(ImVec4(0.75f, 0.78f, 0.85f, 1)), timeBuf);
     }
 }
